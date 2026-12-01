@@ -1,0 +1,449 @@
+# Chadder: specification
+
+This is the source of truth for what Chadder does. Contracts between components live in [contracts.md](contracts.md).
+
+## Overview
+
+Chadder is an open source helpdesk: a visitor writes in a widget on a website, and a small team replies straight from Telegram, with no separate CRM or web admin panel.
+
+- **Problem.** Small B2B teams need to handle website enquiries quickly and together. A full helpdesk is overkill for them, and the whole team already lives in Telegram.
+- **Solution.** A website widget plus a Telegram bot. A new conversation arrives as a card in the team group chat. Any member can take it and talk to the visitor through a private chat with the bot.
+- **Audience.** Teams of 2–15 people who handle website visitor enquiries.
+- **Distribution.** Self-hosted, MIT license. Each team deploys its own instance with one command, on its own server and with its own bot. One instance serves one website and one Telegram group.
+
+## Terms and roles
+
+| Term | Meaning |
+| --- | --- |
+| Visitor | A person who writes in the widget on the website |
+| Operator | A member of the team Telegram group who can take conversations |
+| Admin | An administrator or the owner of the team group in Telegram (status administrator or creator). Only admins can assign conversations |
+| Team chat | The Telegram group where the bot posts cards for new conversations |
+| Conversation (session) | One exchange between a visitor and the team, from the first message to the end. One conversation has one card, however many messages it contains |
+| Conversation card | The bot's message in the team chat: visitor data, first message, status and buttons |
+| Identity mode | How Chadder learns who the visitor is: a signed identity token or anonymous mode (see "Visitor identification") |
+
+## User scenarios
+
+Nine scenarios cover the first version: five main ones and four edge cases. The Given / When / Then format turns them directly into automated tests.
+
+**SC-1. New conversation and notification**
+
+- **Given:** the widget is installed on the website, the bot is in the team chat, the visitor has no open conversation.
+- **When:** the visitor sends a message in the widget.
+- **Then:** a conversation with status "New" is created and one "New chat!" card appears in the team chat. Telegram notifies all members.
+- **And if** the visitor keeps writing while the conversation is open, no new cards are created: the message counter on the existing card is updated.
+
+**SC-2. Viewing visitor data**
+
+- **Given:** the team chat has a card for a new conversation.
+- **When:** an operator looks at the card.
+- **Then:** they see the fields configured in `card.fields` (for example name, username, company, company ID, account manager, contacts) and the first message. Fields missing from the token are not shown.
+
+**SC-3. Taking a conversation**
+
+- **Given:** a conversation with status "New".
+- **When:** an operator presses "Take chat".
+- **Then:** the conversation is assigned to them. The card header shows "Already taken by @username" and the "Take chat" button becomes "Check chat". The operator receives the start of the conversation in a DM with a "Finish conversation" button.
+- **And if** two operators press "Take chat" almost simultaneously, only the first one gets it. The second sees an alert "Already taken by @username".
+- **And if** another member presses "Check chat", they start watching the conversation in their DM without being able to reply.
+- **And also:** a taken conversation cannot be grabbed by another operator. Only an admin can hand it over, with the "Assign" button.
+
+**SC-4. Talking to the visitor**
+
+- **Given:** an operator has taken the conversation and it is open in their DM with the bot.
+- **When:** the operator writes a reply to the bot.
+- **Then:** the visitor sees it in the widget, and the visitor's replies arrive in the same DM, labelled with the conversation number.
+- **And when** the operator presses "Finish conversation", the conversation ends. The visitor sees a closing message and the card changes to "Finished".
+
+**SC-5. History**
+
+- **Given:** the database contains conversations.
+- **When:** a team member opens History in their DM with the bot and picks a period.
+- **Then:** the bot lists the conversations for that period. Tapping one sends the full transcript with authors and timestamps, even if another operator handled it.
+
+**SC-6. The visitor ends the conversation**
+
+- **Given:** a conversation is open.
+- **When:** the visitor presses "End chat" in the widget.
+- **Then:** the conversation ends, the operator gets "🔚 Visitor ended chat #142" in their DM, and the card changes to "Finished by visitor".
+- **And if** the visitor writes again later, a new conversation with a new card starts. The card links to the previous conversation.
+
+**SC-7. The visitor cleared the browser or switched devices**
+
+- **Given:** a logged-in visitor has an open conversation.
+- **When:** they open the widget after clearing the browser or on another device.
+- **Then:** the widget finds the conversation by the user ID from the identity token and shows the transcript. No new card is created.
+
+**SC-8. An operator left the group**
+
+- **Given:** an operator has unfinished conversations.
+- **When:** they leave the team chat or are removed.
+- **Then:** all their conversations go to an admin: the chat owner, or, if the owner is not a person, the first admin in the list. The admin receives them in a DM, the cards are updated, and the team chat gets a handover message.
+
+**SC-9. The bot was removed from the group**
+
+- **Given:** the database contains conversation history.
+- **When:** the bot is removed from the team chat and later added back.
+- **Then:** while the bot is gone, visitor messages are stored in the database and the widget shows "Waiting for an operator". When the bot returns, it posts a summary and reposts the cards of all unfinished conversations. The full history, including old conversations, is available in History.
+
+## Conversation flow
+
+```mermaid
+flowchart TD
+    subgraph Visitor
+        start((start)) --> writes[Writes in the widget]
+        sees[Sees replies in the widget]
+    end
+    subgraph System
+        create[Creates conversation, collects data]
+        free{Free?}
+    end
+    subgraph Team["Team (group chat)"]
+        card[Card in the chat, visible to all]
+        claim[Operator presses Take chat]
+        taken[Alert: Already taken]
+        assign[Admin presses Assign]
+    end
+    subgraph Operator["Operator (DM)"]
+        chat[Messaging in the bot DM]
+        finish[Finish conversation]
+        stop((end))
+    end
+    writes --> create --> card --> claim --> free
+    free -- no --> taken
+    free -- yes --> chat
+    sees <--> chat
+    chat --> finish --> stop
+    assign -. reassigns .-> chat
+```
+
+The dashed line is an assignment: an admin hands the conversation to another operator. The visitor can also end the conversation (SC-6); their next message starts a new one. Any group member can open the history of any conversation.
+
+## Card and bot messages
+
+Each conversation gets one card, which the bot edits when the status changes. Bot and widget texts are in English. The data in the example is fictional.
+
+```text
+🆕 New chat! · #142
+
+👤 Jane Doe (@jane)
+🏢 Acme GmbH · company ID 42
+🧑‍💼 Account manager ID 7
+✉️ jane@acme.example
+📞 +1 555 0100
+🌐 Page: /pricing
+
+💬 "Hi! I can't upload my invoice — the Upload button does nothing."
+
+[ ✋ Take chat ]  [ 👥 Assign ]
+```
+
+| State | Card header | Buttons |
+| --- | --- | --- |
+| New | 🆕 New chat! · #142 (after more messages: "💬 3 messages") | Take chat, Assign |
+| Taken | 💬 Chat #142 · Already taken by @ilyas | Check chat, Assign |
+| Finished by operator | ✅ Chat #142 · Finished by @ilyas · 14 min | — |
+| Finished by visitor | 🔚 Chat #142 · Finished by visitor | — |
+
+Telegram cannot show a button to only some members of a group. So everyone sees "Assign", but a non-admin who presses it is refused.
+
+| Event | Recipient | Text |
+| --- | --- | --- |
+| Operator took the conversation | Operator's DM | You took chat #142 with Jane Doe (Acme GmbH). Just reply here — the visitor sees your messages in the widget. [✅ Finish conversation] [↩️ Release] |
+| Visitor message | Operator's DM | #142 · Jane: \<text> |
+| Attempt to take a taken conversation | Alert | Already taken by @ilyas |
+| Non-admin pressed "Assign" | Alert | Only chat admins can assign chats |
+| Admin assigned the conversation | New and previous operator | @admin assigned chat #142 to you. / Chat #142 was reassigned to @anna. |
+| Operator finished the conversation | Visitor, in the widget | Ilyas finished the chat. Thanks for reaching out! If you need anything else, just write — we'll start a new chat. |
+| Visitor pressed "End chat" | Visitor, in the widget (confirmation) | End this chat? You can always start a new one. [End chat] [Cancel] |
+| Visitor ended the conversation | Visitor, in the widget | Chat ended. Thanks! Need anything else? Just send a new message. |
+| Visitor ended the conversation | Operator's DM | 🔚 Jane ended chat #142. |
+| Operator left the group | Team chat | @ilyas left the group. 2 open chats were reassigned to @owner. |
+| Bot added back to the group | Team chat | I'm back! 3 chats are still open — reposting their cards below. Full history: /history |
+| Nobody has taken the conversation yet | Visitor, in the widget (status) | Waiting for an operator… |
+
+### Check chat: watching a taken conversation
+
+On a taken conversation the "Take chat" button becomes "Check chat". Whoever presses it gets the transcript in their DM and then sees new messages from both sides, but cannot reply to the visitor. Watching stops with the "Stop watching" button or automatically when the conversation ends.
+
+| Event | Text in the watcher's DM |
+| --- | --- |
+| Pressed "Check chat" | 👀 You're watching chat #142 (taken by @ilyas). New messages will appear here. [Stop watching] — followed by the transcript so far |
+| New message in the conversation | 👀 #142 · Jane: \<text> or 👀 #142 · @ilyas: \<text> |
+| Tried to reply to a conversation message | You're only watching #142 — only @ilyas can reply. |
+| Conversation finished | ✅ Chat #142 finished. Watching stopped. |
+
+### History in the bot
+
+History is a section of the bot's DM; it does not exist in the team chat. It opens from the bot menu button or with the /history command.
+
+1. The bot offers a period: [Today] [7 days] [30 days] [All time].
+2. It lists the conversations for that period, newest first, 10 per page, with [← Prev] [Next →] buttons.
+3. Tapping a conversation sends its transcript.
+
+```text
+📜 History · Last 7 days · 23 chats
+
+[ #142 · 27 Nov · Jane · ✅ ]
+[ #141 · 27 Nov · Anna M. · 💬 ]
+[ #140 · 26 Nov · Marco R. · 🔚 ]
+…
+[ ← Prev ]  [ Next → ]
+```
+
+```text
+📜 Chat #142 · Jane Doe (Acme GmbH)
+Started 27 Nov 14:02 · Finished by @ilyas · 14 min
+
+14:02 Jane: Hi! I can't upload my invoice…
+14:05 @ilyas: Hi! Which file format are you uploading?
+14:06 Jane: 📎 invoice.pdf
+14:16 ✅ @ilyas finished the chat
+```
+
+A Telegram message holds up to 4096 characters. A long transcript is split into several messages; if there would be more than five, the bot sends a chat-142.txt file instead.
+
+## Functional requirements
+
+### Widget
+
+- **FR-1.** The widget is added with a single `<script>` tag with the site's public key and shows a chat button in a corner of the screen. In identity-token mode the site's frontend passes it a signed token for the logged-in user (see "Visitor identification").
+- **FR-2.** The visitor writes text and gets replies in real time over WebSocket.
+- **FR-3.** In identity-token mode a conversation is bound to the user ID (`sub`), not to the browser. After clearing the browser or on another device, the widget shows the open conversation with its transcript (SC-7). In anonymous mode it is bound to the browser through a token in localStorage.
+- **FR-4.** The visitor sees a status: "Waiting for an operator…" or "You're chatting with \<name>".
+- **FR-5.** The widget has an "End chat" button with a confirmation. It ends the conversation from the visitor's side (SC-6).
+- **FR-26.** Widget texts use the language from `locale` in the token (en, de, fr, it), or `widget.defaultLocale` if it is missing. The team-facing bot speaks English.
+- **FR-27.** If an operator replied while the visitor was away, the widget button shows an unread badge. No emails are sent.
+- **FR-28.** The visitor sees the operator by first name only (from Telegram), without last name or username. The widget links to the site's privacy policy. Colour, screen corner and greeting are set in the config.
+
+### Visitor data
+
+How the visitor is identified is described in "Visitor identification"; what the card shows is set in "Configuration". FR-8 was removed; the gap in numbering is intentional.
+
+- **FR-6.** Card fields are set in `card.fields`: token claim, label and order. In anonymous mode the card shows the form fields.
+- **FR-7.** If the token lacks a claim listed in `card.fields`, that line is not shown on the card. On an invalid or expired token the widget requests a new one via `getIdentityToken`. If that one also fails verification, no conversation is created and an error without personal data is logged.
+- **FR-29.** In anonymous mode, before the first message the widget shows the form from `identity.anonymousForm`. Required fields are validated; an empty field list means no form.
+
+### Notifications and the card
+
+- **FR-9.** One card is created per conversation, not per message: on the first message of a new conversation. The format is in "Card and bot messages": the "New chat!" header, the fields from FR-6, the first message (up to 500 characters) and the website page.
+- **FR-10.** A new conversation's card has "Take chat" and "Assign" buttons. Once taken, the header shows "Already taken by @username" and "Take chat" becomes "Check chat" (FR-25). "Assign" works for admins only: the role is checked with `getChatMember` on press, others get an alert refusal.
+- **FR-11.** When the status changes, the bot edits the card instead of posting a new message, to keep the chat clean.
+- **FR-12.** New visitor messages in a conversation without an assignee do not create cards; they update the counter on the existing card.
+
+### Conversations and messaging
+
+- **FR-13.** Any member of the team chat can take a conversation. Assignment is atomic: the first request wins. Another operator cannot grab a taken conversation.
+- **FR-14.** An admin presses "Assign" and picks an operator from a list. The current assignee's consent is not needed; both get a DM notification. Telegram does not give bots the full member list, so the list contains admins and operators who have started the bot at least once (/start).
+- **FR-15.** The assignee talks to the visitor in a private chat with the bot. With several conversations, a reply goes to the one whose message they replied to, or to the active one chosen with /switch.
+- **FR-16.** Text, photos and files up to 20 MB are supported both ways.
+- **FR-17.** The assignee ends the conversation with "Finish conversation" (or /finish) or returns it to the shared pool with "Release".
+- **FR-18.** A finished conversation is never reopened. The visitor's next message creates a new conversation and a new card that links to the previous one.
+
+### Edge cases
+
+- **FR-19.** If an operator leaves or is removed from the group, their unfinished conversations go to the chat owner (or, if the owner is not a person, to the first admin from `getChatAdministrators`). The bot learns about it from the `chat_member` update, which requires the bot to be a group admin (SC-8).
+- **FR-20.** All conversations and messages are stored in Chadder's database; Telegram only displays them. If the bot is removed from the group (`my_chat_member` update), the widget keeps accepting messages. When the bot returns, it posts a summary and reposts the cards of unfinished conversations (SC-9).
+- **FR-21.** If Telegram is temporarily unavailable, messages are not lost: they wait in the send queue and are retried.
+
+### History and watching
+
+- **FR-22.** History is a section of the bot's DM (menu button and /history command); it does not exist in the team chat. The period is chosen with Today, 7 days, 30 days and All time buttons; there are no other filters. Conversations are listed 10 per page, newest first, including those from before the bot was removed. Tapping a conversation sends its transcript.
+- **FR-23.** A transcript longer than 4096 characters is split into several messages. If there would be more than five, the bot sends a .txt file.
+- **FR-24.** Only members of the team chat can use the bot. Membership is checked with `getChatMember` on every action (cached for 5 minutes).
+- **FR-25.** "Check chat" on a taken conversation starts watching: the bot sends the presser the transcript and then copies of every new message in the conversation. The watcher cannot reply to the visitor. Watching ends with "Stop watching" or when the conversation ends. The assignee does not see the watchers.
+
+## Data model and statuses
+
+The model has seven entities and is stored in PostgreSQL. Chadder's database is the single source of truth: history does not depend on what is left in Telegram. `workspace_id` is there from the start so that a multi-tenant mode can be added later.
+
+| Entity | Key fields |
+| --- | --- |
+| Workspace | id, name, public_key, tg_group_id, bot_in_group (yes/no) |
+| Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at |
+| Operator | id, workspace_id, tg_user_id, tg_username, display_name, active_conversation_id, left_group_at |
+| Conversation | id, number, workspace_id, visitor_id, status, assignee_id, finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, created_at, finished_at |
+| Message | id, conversation_id, author_type (visitor / operator / system), author_id, text, attachments, tg_message_id, delivered_to_tg_at, created_at |
+| Watcher | id, conversation_id, operator_id, created_at (watchers from Check chat; deleted on Stop watching and when the conversation ends) |
+| Attachment | id, message_id, filename, mime_type, size, data (bytea when `storage.files: postgres`) or s3_key (when s3) |
+
+**Conversation statuses:**
+
+1. **New.** Created, no assignee, card in the chat with a "Take chat" button.
+2. **Taken.** Has an assignee. "Release" returns it to "New", "Assign" changes the assignee.
+3. **Finished.** Ended by the operator or the visitor. Final status: a new message creates a new conversation.
+
+## Architecture and stack
+
+Chadder is a standalone Fastify service in its own public repository under the MIT license. It connects to a website only through the widget and the identity token. Inside the service, the widget API, token verification and the Telegram bot share one PostgreSQL database.
+
+```mermaid
+flowchart LR
+    widget["Website widget<br/>JS, Shadow DOM"]
+    site["Website backend<br/>issues the identity token"]
+    subgraph chadder["Chadder · Fastify"]
+        api["Widget API<br/>REST + WebSocket"]
+        data["Visitor data<br/>token verification · card fields"]
+        bot["Telegram bot<br/>grammY, webhook, send queue"]
+    end
+    team["Team chat<br/>conversation cards"]
+    dm["Operator's DM<br/>messaging, history"]
+    pg[(PostgreSQL)]
+    site --> widget
+    widget <--> api
+    bot <--> team
+    bot <--> dm
+    chadder --> pg
+```
+
+The stack was chosen for two criteria: one person can build it with an AI agent, and it is easy to connect to any website. Specific libraries can be swapped; the spec does not depend on them.
+
+- **One language everywhere:** TypeScript on both the backend and the widget. Popular libraries that AI agents know well.
+- **Backend:** Node.js + Fastify.
+- **Database:** PostgreSQL via Drizzle. Locally everything starts with one Docker Compose command.
+- **Bot:** grammY in webhook mode in the same process. Send queue: pg-boss in the same database, no Redis.
+- **Widget:** TypeScript + Preact, bundled into a single JS file and isolated with Shadow DOM.
+- **Integration with a website:** just two touch points — the `<script>` tag and the signed identity token. Chadder never calls the website's API and does not depend on its code.
+- **Settings:** `chadder.config.yaml` and secrets in environment variables, validated against a schema at startup.
+- **For vibe coding:** this spec lives in `specs/`, with `CLAUDE.md` in the root. The agent works through the tasks in "Work plan" one at a time and writes a test for each from the acceptance criteria.
+- **Deployment:** one Docker container plus PostgreSQL. The Telegram webhook needs HTTPS. A ready image is published to GitHub Container Registry on every release (`ghcr.io/<owner>/chadder:<version>`), so nobody has to build it. Database migrations run automatically when the container starts, before the service accepts requests, so upgrading means changing the image version.
+
+## Visitor identification
+
+Chadder identifies the visitor in one of two ways; the mode is set in the config (`identity.mode`).
+
+### Signed identity token
+
+For websites with a login. The website's backend issues a short-lived JWT signed with the shared secret `CHADDER_IDENTITY_SECRET` (HS256 only). The frontend passes it to the widget: `Chadder.init({ siteKey, getIdentityToken })`. A function rather than a value, so the widget can fetch a fresh token. Chadder verifies the signature, expiry and `aud` and stores the claims in Visitor.attributes. The token itself is not stored, and Chadder never calls the website's API.
+
+| Claim | Required | Meaning |
+| --- | --- | --- |
+| `sub` | yes | User ID on the website; used to restore the conversation (SC-7) |
+| `aud` | yes | always "chadder" |
+| `iat`, `exp` | yes | lifetime, 5 minutes recommended |
+| `name` | no | full name |
+| `preferred_username` | no | login on the website |
+| `email` | no | email |
+| `phone_number` | no | phone in E.164 format |
+| `locale` | no | widget language: en, de, fr, it |
+| `meta` | no | object with any site-specific fields (company, plan, internal IDs) |
+
+Common fields use the standard OpenID Connect claim names; everything else goes into `meta`. The card shows the claims listed in `card.fields`, for example `email` or `meta.companyName`.
+
+Issuing a token in Node.js (the README will also have a PHP example):
+
+```js
+import jwt from 'jsonwebtoken'
+
+const token = jwt.sign(
+  {
+    sub: String(user.id),
+    name: user.fullName,
+    email: user.email,
+    locale: user.locale,
+    meta: { companyName: user.company.name, plan: user.plan },
+  },
+  process.env.CHADDER_IDENTITY_SECRET,
+  { algorithm: 'HS256', audience: 'chadder', expiresIn: '5m' }
+)
+```
+
+### Anonymous mode
+
+For websites without a login. Before the first message the widget can show a form with fields from the config (for example name and email); the form can be turned off. The conversation is bound to the browser through a visitor token in localStorage: after clearing the browser a new conversation starts.
+
+## Configuration
+
+One Chadder instance serves one website and one Telegram group. Settings live in `chadder.config.yaml`, secrets in `.env`. The config is validated against a schema at startup: if it is invalid, the service refuses to start and says what is wrong. See [`chadder.config.example.yaml`](../chadder.config.example.yaml) and [`.env.example`](../.env.example).
+
+| Variable in .env | Purpose |
+| --- | --- |
+| `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
+| `CHADDER_IDENTITY_SECRET` | Shared secret for signing identity tokens |
+| `SETUP_CODE` | One-time code for binding the bot with /setup |
+| `DATABASE_URL` | PostgreSQL connection |
+| `S3_*` | Only when `storage.files: s3` |
+
+## Data privacy
+
+Visitor data is stored only in the database on the server of the team that deployed Chadder.
+
+- The only external place is Telegram. Cards and messages pass through its servers, and group chats are not end-to-end encrypted. This is a deliberate trade-off and is documented in the README.
+- No analytics, no telemetry, no external error trackers such as Sentry.
+- Logs contain only conversation IDs and technical events: no names, emails, phone numbers or message texts.
+- Transcripts are kept indefinitely; the widget links to the site's privacy policy (`widget.privacyPolicyUrl`).
+- Only the service code goes into the public repository: no data or settings of specific customers. The repository contains an example config with a fictional company.
+
+## Non-functional requirements and scope
+
+**Requirements:**
+
+- A card appears in Telegram within 5 s of the first message.
+- Messages between the widget and Telegram are delivered in under 2 s.
+- Widget size up to 50 KB gzipped. The widget does not block page load and is isolated from the page's CSS (Shadow DOM).
+- The Telegram API rate-limits requests, so outgoing messages go through a queue with retries.
+- Security: visitor data is verified by the identity token signature (HS256); Chadder never receives the website's sessions or passwords; the widget accepts requests only from allowed origins (CORS / Origin); visitor messages are rate-limited.
+- Where and how visitor data is stored is covered in "Data privacy".
+
+**Out of scope for the first version:**
+
+- Analytics, reports, SLA metrics, satisfaction ratings.
+- A web admin panel: configuration is done through the config file and bot commands.
+- Other channels: email, WhatsApp, social networks.
+- Chatbots, AI auto-replies, reply templates.
+- Auto-assignment and skill-based queues.
+- Working hours, auto-replies, email notifications and reminders about idle conversations. Also no SaaS mode (one instance for many teams), no custom widget themes or CSS, and no asymmetric token signing (RS256, JWKS).
+
+## Acceptance criteria
+
+The first version is done when every item passes on a test website with the widget and in a test Telegram group.
+
+- [ ] A message from the widget creates a card in the team chat within 5 s (SC-1).
+- [ ] The card shows all fields from `card.fields` for a visitor with an identity token (SC-2).
+- [ ] Switching the mode (token → anonymous) is a config change, with no code changes.
+- [ ] When two operators press "Take chat" at the same time, exactly one gets the conversation (SC-3).
+- [ ] Text, a photo and a file arrive both ways in under 2 s (SC-4).
+- [ ] An operator with two open conversations replies to the right one via reply and /switch.
+- [ ] Any group member sees the full history of a conversation handled by someone else; a person outside the group is refused (SC-5, FR-24). A taken conversation cannot be taken by another operator; only a group admin can reassign it.
+- [ ] A message after a conversation ends creates a new conversation and a new card linking to the previous one (FR-18).
+- [ ] Three messages in a row in one conversation produce one card with a counter (FR-9, FR-12).
+- [ ] A non-admin pressing "Assign" is refused; an admin hands the conversation to another operator (FR-14).
+- [ ] "Finish conversation" and "End chat" end the conversation, and both sides see the texts from "Card and bot messages" (SC-4, SC-6).
+- [ ] After clearing the browser the visitor sees their open conversation (SC-7).
+- [ ] The conversations of an operator who left go to the chat owner (SC-8).
+- [ ] After the bot is removed and added back, the history is intact and the cards of open conversations are reposted (SC-9).
+- [ ] On a taken conversation the card shows "Already taken by @username" and a "Check chat" button. A watcher receives new messages but cannot reply (FR-25).
+- [ ] History exists only in the bot DM and shows conversations for the chosen period (FR-22).
+- [ ] A new person following the README deploys Chadder from the GHCR image from scratch and gets the first card in their group.
+- [ ] Anonymous mode works with and without the form (FR-29).
+- [ ] The widget shows texts in the language from `locale` and an unread badge (FR-26, FR-27).
+- [ ] Logs contain no names, emails, phone numbers or message texts, and the service makes no requests anywhere except Telegram and its own database (and S3, if enabled).
+
+## Work plan
+
+The agent works through the tasks in order, one per session: task → tests → review → commit. Tasks 2–10 are verified without the widget, using HTTP requests and a test bot in a test group. The whole product is built and tested on mock data: the test website from task 12 issues identity tokens for fictional users.
+
+| # | Task | Covers | How to verify |
+| --- | --- | --- | --- |
+| 1 | Skeleton: Fastify + TypeScript, Docker Compose with PostgreSQL, migrations for the seven entities, `/health` | — | `docker compose up` starts the service, `/health` returns 200 |
+| 2 | Config (`chadder.config.yaml` and `.env` with a schema) and identity token verification | FR-6, FR-7 | Tests: valid token, wrong signature, expired token, token without `meta` |
+| 3 | Widget API: session, messages, conversation, the "one open conversation per visitor" rule | FR-3, FR-18 | Integration tests for SC-1 and SC-7 |
+| 4 | Bot: webhook, binding the group with /setup, membership check | FR-24 | The bot replies in the group; a non-member is refused |
+| 5 | Card: posting, editing, counter, send queue | FR-9, FR-11, FR-12, FR-21 | Three messages produce one card |
+| 6 | Take, Release and Assign with the admin check | FR-10, FR-13, FR-14 | SC-3: two simultaneous presses; a non-admin is refused |
+| 7 | DM messaging: relay both ways, reply and /switch, attachments | FR-15, FR-16 | SC-4 |
+| 8 | Ending: Finish conversation, End chat, a new conversation after the end | FR-5, FR-17, FR-18 | SC-4, SC-6 |
+| 9 | History in the bot (period, list, transcript) and Check chat | FR-22, FR-23, FR-25 | SC-3, SC-5 |
+| 10 | Edge cases: operator leaving, bot removed and added back | FR-19, FR-20 | SC-8, SC-9 |
+| 11 | Widget: Preact, Shadow DOM, WebSocket, statuses, End chat | FR-1, FR-2, FR-4, FR-5 | A test HTML page with the widget; walk through SC-1…SC-6 by hand |
+| 12 | Integration example: a test website in the repository that issues identity tokens and embeds the widget | FR-1 | On the test website the card arrives with the token's fields |
+| 13 | Deployment: Docker image, HTTPS, environment variables, webhook setup | — | All acceptance criteria pass on a staging instance |
+| 14 | Anonymous mode: form from the config, conversation bound to the browser | FR-3, FR-29 | SC-1 in anonymous mode, with and without the form |
+| 15 | Widget localization (en, de, fr, it), unread badge, operator name, privacy policy, colour and position | FR-26, FR-27, FR-28 | Test website with tokens in different locales |
+| 16 | README: quick start (BotFather → group → docker compose up → /setup → script on the site), token examples in Node.js and PHP, a section on data and Telegram, example config | — | Someone with no context follows the README, deploys an instance and gets the first card |
+| 17 | Releases: build the Docker image in GitHub Actions and publish it to GHCR on a version tag | — | Tag v0.1.0 publishes ghcr.io/\<owner>/chadder:0.1.0 |
+
+## Open questions
+
+- [ ] Repository and package name: check that "chadder" is free on GitHub, npm and GHCR. A messenger with the same name existed in 2014.

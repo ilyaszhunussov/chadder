@@ -1,0 +1,27 @@
+# Example Chadder config. Copy to chadder.config.yaml and adjust.
+# All values below are fictional.
+
+identity:
+  mode: token              # token | anonymous
+  anonymousForm:           # mode: anonymous only; empty list = no form
+    - { key: name, label: Name, required: true }
+    - { key: email, label: Email, required: false }
+
+card:
+  fields:                  # which token claims the card shows, in order
+    - { claim: name, label: Name }
+    - { claim: preferred_username, label: Username }
+    - { claim: meta.companyName, label: Company }
+    - { claim: email, label: Email }
+    - { claim: phone_number, label: Phone }
+
+widget:
+  defaultLocale: en        # en | de | fr | it
+  position: right          # right | left
+  color: "#2563eb"
+  greeting: "Hi! How can we help?"
+  privacyPolicyUrl: https://example.com/privacy
+  allowedOrigins: [https://example.com]
+
+storage:
+  files: postgres          # postgres | s3

@@ -1,0 +1,14 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+
+.env
+.env.*
+!.env.example
+chadder.config.yaml
+
+.DS_Store
+.idea/
+.vscode/
