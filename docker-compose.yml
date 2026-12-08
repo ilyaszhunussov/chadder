@@ -1,0 +1,30 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: chadder
+      POSTGRES_PASSWORD: chadder
+      POSTGRES_DB: chadder
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chadder -d chadder"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  chadder:
+    build: .
+    environment:
+      DATABASE_URL: postgres://chadder:chadder@postgres:5432/chadder
+      PORT: "3000"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:

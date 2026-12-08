@@ -1,0 +1,153 @@
+// Data model from specs/spec.md, "Data model and statuses".
+import {
+  bigint,
+  boolean,
+  customType,
+  index,
+  integer,
+  jsonb,
+  pgEnum,
+  pgTable,
+  text,
+  timestamp,
+  unique,
+  uuid,
+  type AnyPgColumn,
+} from 'drizzle-orm/pg-core'
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType: () => 'bytea',
+})
+
+const id = () => uuid('id').primaryKey().defaultRandom()
+const createdAt = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow()
+const tgId = (name: string) => bigint(name, { mode: 'number' })
+
+export const conversationStatus = pgEnum('conversation_status', ['new', 'taken', 'finished'])
+export const finishedBy = pgEnum('finished_by', ['operator', 'visitor'])
+export const authorType = pgEnum('author_type', ['visitor', 'operator', 'system'])
+
+export const workspaces = pgTable('workspaces', {
+  id: id(),
+  name: text('name').notNull(),
+  publicKey: text('public_key').notNull().unique(),
+  tgGroupId: tgId('tg_group_id'),
+  botInGroup: boolean('bot_in_group').notNull().default(false),
+  createdAt: createdAt(),
+})
+
+export const visitors = pgTable(
+  'visitors',
+  {
+    id: id(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    // `sub` from the identity token, or an anonymous visitor ID.
+    externalId: text('external_id').notNull(),
+    attributes: jsonb('attributes').$type<Record<string, unknown>>().notNull().default({}),
+    attributesUpdatedAt: timestamp('attributes_updated_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [unique('visitors_workspace_external_id_unique').on(t.workspaceId, t.externalId)],
+)
+
+export const operators = pgTable(
+  'operators',
+  {
+    id: id(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    tgUserId: tgId('tg_user_id').notNull(),
+    tgUsername: text('tg_username'),
+    displayName: text('display_name').notNull(),
+    activeConversationId: uuid('active_conversation_id').references(
+      (): AnyPgColumn => conversations.id,
+      { onDelete: 'set null' },
+    ),
+    leftGroupAt: timestamp('left_group_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [unique('operators_workspace_tg_user_unique').on(t.workspaceId, t.tgUserId)],
+)
+
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: id(),
+    // Human-facing number shown on cards (#142), sequential per workspace.
+    number: integer('number').notNull(),
+    workspaceId: uuid('workspace_id')
+      .notNull()
+      .references(() => workspaces.id, { onDelete: 'cascade' }),
+    visitorId: uuid('visitor_id')
+      .notNull()
+      .references(() => visitors.id, { onDelete: 'cascade' }),
+    status: conversationStatus('status').notNull().default('new'),
+    assigneeId: uuid('assignee_id').references(() => operators.id, { onDelete: 'set null' }),
+    finishedBy: finishedBy('finished_by'),
+    previousConversationId: uuid('previous_conversation_id').references(
+      (): AnyPgColumn => conversations.id,
+      { onDelete: 'set null' },
+    ),
+    tgCardMessageId: tgId('tg_card_message_id'),
+    pageUrl: text('page_url'),
+    createdAt: createdAt(),
+    finishedAt: timestamp('finished_at', { withTimezone: true }),
+  },
+  (t) => [
+    unique('conversations_workspace_number_unique').on(t.workspaceId, t.number),
+    index('conversations_visitor_idx').on(t.visitorId),
+    index('conversations_workspace_created_idx').on(t.workspaceId, t.createdAt),
+  ],
+)
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: id(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    authorType: authorType('author_type').notNull(),
+    // Operator id for operator messages; null for visitor and system messages.
+    authorId: uuid('author_id').references(() => operators.id, { onDelete: 'set null' }),
+    text: text('text'),
+    tgMessageId: tgId('tg_message_id'),
+    deliveredToTgAt: timestamp('delivered_to_tg_at', { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index('messages_conversation_created_idx').on(t.conversationId, t.createdAt)],
+)
+
+export const watchers = pgTable(
+  'watchers',
+  {
+    id: id(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    operatorId: uuid('operator_id')
+      .notNull()
+      .references(() => operators.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [unique('watchers_conversation_operator_unique').on(t.conversationId, t.operatorId)],
+)
+
+export const attachments = pgTable(
+  'attachments',
+  {
+    id: id(),
+    // Uploaded before the message is sent (POST /api/widget/attachments), linked on send.
+    messageId: uuid('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+    filename: text('filename').notNull(),
+    mimeType: text('mime_type').notNull(),
+    size: integer('size').notNull(),
+    data: bytea('data'),
+    s3Key: text('s3_key'),
+    createdAt: createdAt(),
+  },
+  (t) => [index('attachments_message_idx').on(t.messageId)],
+)

@@ -30,7 +30,18 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 - Tests: Vitest. Integration tests run against a real PostgreSQL from Docker Compose.
 - Local run: `docker compose up`.
 
-Exact commands are added here as soon as they exist (task 1).
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `docker compose up` | Run PostgreSQL and Chadder; http://localhost:3000/health |
+| `docker compose up -d postgres` | Run only PostgreSQL, for local dev and tests |
+| `npm run dev` | Run the server with reload (needs `DATABASE_URL`) |
+| `npm test` | Run all tests; each run creates a fresh `chadder_test` database next to `DATABASE_URL` (default `postgres://chadder:chadder@localhost:5432/chadder`) |
+| `npm run typecheck` | TypeScript check |
+| `npm run db:generate` | Generate a migration in `drizzle/` after changing `src/db/schema.ts` |
+
+Migrations are applied automatically on startup. Never edit a migration that is already committed; generate a new one.
 
 ## Hard rules
 
@@ -42,4 +53,11 @@ Exact commands are added here as soon as they exist (task 1).
 
 ## Repository layout
 
-To be filled in as code appears. Planned: `src/` (server, bot, db), `widget/` (Preact widget), `examples/test-site/` (task 12), `specs/`.
+- `src/index.ts`: entry point; runs migrations, then starts the server.
+- `src/app.ts`: Fastify app factory (`buildApp`), used by tests via `app.inject`.
+- `src/db/schema.ts`: Drizzle schema for the seven entities; `src/db/client.ts`: pool and migrator.
+- `drizzle/`: generated SQL migrations (committed).
+- `test/`: Vitest tests against a real PostgreSQL.
+- `specs/`: specification and contracts.
+
+Planned: `src/bot/` (task 4), `widget/` (task 11), `examples/test-site/` (task 12).

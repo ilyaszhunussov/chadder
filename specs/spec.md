@@ -264,9 +264,9 @@ The model has seven entities and is stored in PostgreSQL. Chadder's database is 
 | Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at |
 | Operator | id, workspace_id, tg_user_id, tg_username, display_name, active_conversation_id, left_group_at |
 | Conversation | id, number, workspace_id, visitor_id, status, assignee_id, finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, created_at, finished_at |
-| Message | id, conversation_id, author_type (visitor / operator / system), author_id, text, attachments, tg_message_id, delivered_to_tg_at, created_at |
+| Message | id, conversation_id, author_type (visitor / operator / system), author_id, text, tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |
 | Watcher | id, conversation_id, operator_id, created_at (watchers from Check chat; deleted on Stop watching and when the conversation ends) |
-| Attachment | id, message_id, filename, mime_type, size, data (bytea when `storage.files: postgres`) or s3_key (when s3) |
+| Attachment | id, message_id (empty until the message is sent), filename, mime_type, size, data (bytea when `storage.files: postgres`) or s3_key (when s3) |
 
 **Conversation statuses:**
 
