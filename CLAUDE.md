@@ -41,6 +41,8 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 | `npm run typecheck` | TypeScript check of `src/` and `test/` |
 | `npm run db:generate` | Generate a migration in `drizzle/` after changing `src/db/schema.ts` |
 
+To try the bot locally: create a test bot with @BotFather, put `TELEGRAM_BOT_TOKEN`, `SETUP_CODE` and `PUBLIC_URL` in `.env`, run `cloudflared tunnel --url http://localhost:3000` and use the https address it prints as `PUBLIC_URL`, then `docker compose up`.
+
 Migrations are applied automatically on startup. Never edit a migration that is already committed; generate a new one.
 
 ## Hard rules
@@ -59,9 +61,10 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/identity/token.ts`: verifies identity tokens (HS256, `aud: chadder`); `src/identity/card-fields.ts`: picks card lines from `card.fields`.
 - `src/workspace.ts`: creates the single workspace (siteKey, session secret) on first start.
 - `src/widget/`: widget REST API (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`).
+- `src/bot/`: Telegram bot (`bot.ts`: handlers and `/setup`; `membership.ts`: FR-24 check with a 5-minute cache; `webhook.ts`: webhook route; `texts.ts`: all bot texts).
 - `src/db/schema.ts`: Drizzle schema for the seven entities; `src/db/client.ts`: pool and migrator.
 - `drizzle/`: generated SQL migrations (committed).
-- `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config and identity tokens.
+- `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config and identity tokens; `test/fake-telegram.ts` stands in for the Telegram Bot API (records calls, delivers updates through the webhook).
 - `specs/`: specification and contracts.
 
-Planned: `src/bot/` (task 4), `widget/` (task 11), `examples/test-site/` (task 12).
+Planned: `widget/` (task 11), `examples/test-site/` (task 12).

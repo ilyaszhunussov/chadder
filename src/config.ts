@@ -54,6 +54,10 @@ const envSchema = z.object({
   CHADDER_IDENTITY_SECRET: optional,
   TELEGRAM_BOT_TOKEN: optional,
   SETUP_CODE: optional,
+  PUBLIC_URL: z
+    .string()
+    .regex(/^https:\/\/[^\s]+[^/\s]$/, 'expected an https URL without a trailing slash, like https://chat.example.com')
+    .optional(),
   S3_ENDPOINT: optional,
   S3_BUCKET: optional,
   S3_ACCESS_KEY_ID: optional,
@@ -72,6 +76,7 @@ export interface Config extends FileConfig {
     identitySecret?: string
     telegramBotToken?: string
     setupCode?: string
+    publicUrl?: string
     s3?: { endpoint?: string; bucket: string; accessKeyId: string; secretAccessKey: string; region?: string }
   }
 }
@@ -138,6 +143,7 @@ export function loadConfig({
       identitySecret: e.CHADDER_IDENTITY_SECRET,
       telegramBotToken: e.TELEGRAM_BOT_TOKEN,
       setupCode: e.SETUP_CODE,
+      publicUrl: e.PUBLIC_URL,
       s3:
         file.data.storage.files === 's3'
           ? {
@@ -161,6 +167,10 @@ function checkCrossRules(file: FileConfig, env: EnvConfig): string[] {
     } else if (secret.length < MIN_SECRET_LENGTH) {
       issues.push(`CHADDER_IDENTITY_SECRET: must be at least ${MIN_SECRET_LENGTH} characters`)
     }
+  }
+  if (env.TELEGRAM_BOT_TOKEN) {
+    if (!env.SETUP_CODE) issues.push('SETUP_CODE: is required when TELEGRAM_BOT_TOKEN is set')
+    else if (env.SETUP_CODE.length < 6) issues.push('SETUP_CODE: must be at least 6 characters')
   }
   if (file.storage.files === 's3') {
     for (const name of ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {

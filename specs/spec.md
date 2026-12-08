@@ -366,7 +366,8 @@ On first start Chadder creates its workspace and generates two values, both stor
 | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
 | `CHADDER_IDENTITY_SECRET` | Shared secret for signing identity tokens |
-| `SETUP_CODE` | One-time code for binding the bot with /setup |
+| `SETUP_CODE` | Code for binding the bot to the team group with /setup (at least 6 characters) |
+| `PUBLIC_URL` | Public HTTPS address of the instance; the Telegram webhook is registered at `PUBLIC_URL/api/telegram/webhook` on startup |
 | `DATABASE_URL` | PostgreSQL connection |
 | `S3_*` | Only when `storage.files: s3` |
 

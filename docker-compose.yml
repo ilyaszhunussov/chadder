@@ -17,6 +17,10 @@ services:
 
   chadder:
     build: .
+    # Optional: put TELEGRAM_BOT_TOKEN, SETUP_CODE and PUBLIC_URL in .env to run the bot.
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgres://chadder:chadder@postgres:5432/chadder
       PORT: "3000"

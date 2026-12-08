@@ -64,7 +64,7 @@ type Message = {
 
 ## Telegram → backend
 
-- Webhook: `POST /api/telegram/webhook`. The secret comes in the `X-Telegram-Bot-Api-Secret-Token` header; requests without the right secret are rejected.
+- Webhook: `POST /api/telegram/webhook`. The secret comes in the `X-Telegram-Bot-Api-Secret-Token` header; requests without the right secret get `401`. The secret is derived from the bot token and the workspace's session secret, so there is nothing to configure; Chadder registers the webhook with it on startup when `PUBLIC_URL` is set.
 - Required update types: `message`, `callback_query`, `chat_member`, `my_chat_member`.
 - Button data (`callback_data`):
 
@@ -81,6 +81,13 @@ type Message = {
 | `history_open:<id>` | Open a transcript from History |
 
 `<id>` is the conversation id. Telegram limits `callback_data` to 64 bytes.
+
+Bot commands:
+
+| Command | Where | What it does |
+| --- | --- | --- |
+| `/setup <code>` | Team group | Binds the group to this instance when `<code>` equals `SETUP_CODE`; replies with the siteKey and deletes the message with the code. Another group cannot take over a bound instance |
+| `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24) |
 
 ## Website → Chadder (identity token)
 

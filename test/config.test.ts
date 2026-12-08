@@ -120,4 +120,25 @@ describe('config loading', () => {
     const err = errorOf(() => loadConfig({ path: writeConfig(noFields), env: baseEnv }))
     expect(err.issues.some((i) => i.startsWith('card.fields'))).toBe(true)
   })
+
+  it('requires SETUP_CODE of at least 6 characters when the bot token is set', () => {
+    const path = writeConfig(minimal)
+    const missing = errorOf(() => loadConfig({ path, env: { ...baseEnv, TELEGRAM_BOT_TOKEN: '1:x' } }))
+    expect(missing.issues.some((i) => i.startsWith('SETUP_CODE'))).toBe(true)
+    const short = errorOf(() =>
+      loadConfig({ path, env: { ...baseEnv, TELEGRAM_BOT_TOKEN: '1:x', SETUP_CODE: '123' } }),
+    )
+    expect(short.issues.some((i) => i.startsWith('SETUP_CODE'))).toBe(true)
+  })
+
+  it('accepts PUBLIC_URL only as an https URL without a trailing slash', () => {
+    const path = writeConfig(minimal)
+    expect(loadConfig({ path, env: { ...baseEnv, PUBLIC_URL: 'https://chat.example.com' } }).env.publicUrl).toBe(
+      'https://chat.example.com',
+    )
+    for (const bad of ['http://chat.example.com', 'https://chat.example.com/']) {
+      const err = errorOf(() => loadConfig({ path, env: { ...baseEnv, PUBLIC_URL: bad } }))
+      expect(err.issues.some((i) => i.startsWith('PUBLIC_URL'))).toBe(true)
+    }
+  })
 })

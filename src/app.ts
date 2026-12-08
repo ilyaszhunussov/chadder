@@ -1,6 +1,8 @@
 import cors from '@fastify/cors'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { sql } from 'drizzle-orm'
+import type { Bot } from 'grammy'
+import { telegramWebhook } from './bot/webhook.js'
 import type { Config } from './config.js'
 import type { Db } from './db/client.js'
 import { widgetRoutes } from './widget/routes.js'
@@ -10,6 +12,8 @@ export interface AppOptions {
   db: Db
   config: Config
   workspace: Workspace
+  /** The Telegram bot and its webhook secret; absent when TELEGRAM_BOT_TOKEN is not set. */
+  telegram?: { bot: Bot; webhookSecret: string }
   logger?: boolean
   /** Where logs go; stdout by default. Used by tests. */
   logStream?: NodeJS.WritableStream
@@ -30,6 +34,7 @@ export async function buildApp({
   db,
   config,
   workspace,
+  telegram,
   logger = false,
   logStream,
 }: AppOptions): Promise<FastifyInstance> {
@@ -61,6 +66,7 @@ export async function buildApp({
   })
 
   await app.register(widgetRoutes, { db, config, workspace })
+  if (telegram) await app.register(telegramWebhook, { bot: telegram.bot, secret: telegram.webhookSecret })
 
   return app
 }

@@ -1,0 +1,138 @@
+// A stand-in for the Telegram Bot API: records every call the bot makes and answers
+// like Telegram would. Updates are delivered through the real webhook route.
+import type { FastifyInstance } from 'fastify'
+import type { Bot } from 'grammy'
+import type { CreateBotOptions } from '../src/bot/bot.js'
+
+export const BOT_TOKEN = '123456:TEST-TOKEN'
+export const BOT_INFO = {
+  id: 123456,
+  is_bot: true,
+  first_name: 'Chadder Test',
+  username: 'chadder_test_bot',
+  can_join_groups: true,
+  can_read_all_group_messages: false,
+  supports_inline_queries: false,
+} as unknown as NonNullable<CreateBotOptions['botInfo']>
+
+export type MemberStatus = 'creator' | 'administrator' | 'member' | 'left' | 'kicked' | 'unknown'
+
+export interface ApiCall {
+  method: string
+  payload: Record<string, unknown>
+}
+
+export class FakeTelegram {
+  calls: ApiCall[] = []
+  /** Status per user id; users not listed are unknown to the chat (Telegram answers 400). */
+  members = new Map<number, MemberStatus>()
+  private nextMessageId = 1000
+  private nextUpdateId = 1
+
+  attach(bot: Bot): void {
+    bot.api.config.use(async (_prev, method, payload) => {
+      const p = (payload ?? {}) as Record<string, unknown>
+      this.calls.push({ method, payload: p })
+      return this.answer(method, p) as never
+    })
+  }
+
+  private answer(method: string, p: Record<string, unknown>) {
+    switch (method) {
+      case 'getChatMember': {
+        const status = this.members.get(p.user_id as number) ?? 'unknown'
+        if (status === 'unknown') {
+          return { ok: false, error_code: 400, description: 'Bad Request: user not found' }
+        }
+        return { ok: true, result: { status, user: { id: p.user_id, is_bot: false, first_name: 'X' } } }
+      }
+      case 'sendMessage':
+        return {
+          ok: true,
+          result: {
+            message_id: this.nextMessageId++,
+            date: Math.floor(Date.now() / 1000),
+            chat: { id: p.chat_id },
+            text: p.text,
+          },
+        }
+      default:
+        return { ok: true, result: true }
+    }
+  }
+
+  sent(chatId?: number): string[] {
+    return this.calls
+      .filter((c) => c.method === 'sendMessage' && (chatId === undefined || c.payload.chat_id === chatId))
+      .map((c) => c.payload.text as string)
+  }
+
+  reset(): void {
+    this.calls = []
+  }
+
+  // --- updates --------------------------------------------------------------------
+
+  groupMessage(groupId: number, from: TgUser, text: string, extra: Record<string, unknown> = {}) {
+    return this.update({
+      message: {
+        message_id: this.nextMessageId++,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: groupId, type: 'supergroup', title: 'Acme Support' },
+        from: { is_bot: false, ...from },
+        text,
+        ...entitiesFor(text),
+        ...extra,
+      },
+    })
+  }
+
+  privateMessage(from: TgUser, text: string) {
+    return this.update({
+      message: {
+        message_id: this.nextMessageId++,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: from.id, type: 'private', first_name: from.first_name },
+        from: { is_bot: false, ...from },
+        text,
+        ...entitiesFor(text),
+      },
+    })
+  }
+
+  callback(from: TgUser, data: string) {
+    return this.update({
+      callback_query: {
+        id: String(this.nextUpdateId),
+        from: { is_bot: false, ...from },
+        chat_instance: 'x',
+        data,
+      },
+    })
+  }
+
+  private update(body: Record<string, unknown>) {
+    return { update_id: this.nextUpdateId++, ...body }
+  }
+}
+
+export interface TgUser {
+  id: number
+  first_name: string
+  last_name?: string
+  username?: string
+}
+
+function entitiesFor(text: string) {
+  const command = /^\/\S+/.exec(text)
+  return command ? { entities: [{ type: 'bot_command', offset: 0, length: command[0].length }] } : {}
+}
+
+export function deliver(app: FastifyInstance, secret: string, update: Record<string, unknown>) {
+  return app.inject({
+    method: 'POST',
+    url: '/api/telegram/webhook',
+    headers: { 'x-telegram-bot-api-secret-token': secret },
+    payload: update,
+  })
+}
