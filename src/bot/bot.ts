@@ -1,7 +1,7 @@
 // Telegram bot (work plan task 4): binding the team group with /setup, the membership
 // check (FR-24) and operator registration on /start. Runs in webhook mode.
 import { createHmac } from 'node:crypto'
-import { Bot, type Context } from 'grammy'
+import { Bot, BotError, type Context } from 'grammy'
 import { eq } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
@@ -58,8 +58,9 @@ export function createBot({
   const membership = new MembershipChecker(bot.api)
 
   // An unhandled error must not fail the webhook: Telegram would resend the same update forever.
-  // Log only the error type and update id, never message content.
-  bot.catch((err) => {
+  // (bot.catch only covers polling; webhooks need an error boundary.) Log the error type and
+  // update id only, never message content.
+  const handlers = bot.errorBoundary((err: BotError) => {
     const name = err.error instanceof Error ? err.error.name : 'UnknownError'
     console.error(JSON.stringify({ level: 50, msg: 'bot handler failed', err: name, updateId: err.ctx.update.update_id }))
   })
@@ -71,7 +72,7 @@ export function createBot({
 
   // --- Team group ---------------------------------------------------------------
 
-  bot.chatType(['group', 'supergroup']).command('setup', async (ctx) => {
+  handlers.chatType(['group', 'supergroup']).command('setup', async (ctx) => {
     const code = ctx.match.trim()
     // The code is a secret: try to remove it from the chat (works when the bot is an admin).
     if (code) await ctx.deleteMessage().catch(() => undefined)
@@ -93,7 +94,7 @@ export function createBot({
   })
 
   // A group becomes a supergroup (for example when a bot is made admin) and gets a new id.
-  bot.on('message:migrate_to_chat_id', async (ctx) => {
+  handlers.on('message:migrate_to_chat_id', async (ctx) => {
     await db
       .update(workspaces)
       .set({ tgGroupId: ctx.message.migrate_to_chat_id })
@@ -102,7 +103,7 @@ export function createBot({
 
   // --- Private chats: members only (FR-24) ---------------------------------------
 
-  const privateChat = bot.chatType('private')
+  const privateChat = handlers.chatType('private')
 
   privateChat.command('setup', (ctx) => ctx.reply(texts.setupInPrivate))
 
@@ -153,7 +154,7 @@ export function createBot({
     }
   }
 
-  bot.on('callback_query:data', async (ctx) => {
+  handlers.on('callback_query:data', async (ctx) => {
     const ws = await loadWorkspace()
     if (ws.tgGroupId === null || !(await membership.isMember(ws.tgGroupId, ctx.from.id))) {
       return void (await alert(ctx, texts.notMember))
