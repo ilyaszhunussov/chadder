@@ -4,9 +4,10 @@ import { and, asc, count, eq } from 'drizzle-orm'
 import { GrammyError, type Api } from 'grammy'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { conversations, messages, visitors, workspaces } from '../db/schema.js'
+import { conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
 import { resolveCardFields } from '../identity/card-fields.js'
 import { renderCard } from './card.js'
+import { operatorHandle } from './operators.js'
 
 export type SyncResult = 'posted' | 'edited' | 'unchanged' | 'skipped'
 
@@ -18,18 +19,24 @@ export interface CardSyncDeps {
 
 export async function syncCard({ db, api, config }: CardSyncDeps, conversationId: string): Promise<SyncResult> {
   const [row] = await db
-    .select({ conversation: conversations, visitor: visitors, groupId: workspaces.tgGroupId })
+    .select({
+      conversation: conversations,
+      visitor: visitors,
+      groupId: workspaces.tgGroupId,
+      assignee: operators,
+    })
     .from(conversations)
     .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
     .innerJoin(workspaces, eq(conversations.workspaceId, workspaces.id))
+    .leftJoin(operators, eq(conversations.assigneeId, operators.id))
     .where(eq(conversations.id, conversationId))
   if (!row) return 'skipped'
-  const { conversation, visitor, groupId } = row
+  const { conversation, visitor, groupId, assignee } = row
 
   // No team group yet: the card is posted when the bot is set up (task 10 reposts open cards).
   if (groupId === null) return 'skipped'
-  // Taken and finished cards are edited by tasks 6 and 8.
-  if (conversation.status !== 'new') return 'skipped'
+  // Finished cards are edited by task 8.
+  if (conversation.status === 'finished') return 'skipped'
 
   const visitorMessages = and(eq(messages.conversationId, conversationId), eq(messages.authorType, 'visitor'))
   const [first] = await db
@@ -49,6 +56,7 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
     pageUrl: conversation.pageUrl,
     firstMessage: first?.text ?? null,
     messageCount: total,
+    assignee: assignee ? operatorHandle(assignee) : null,
   })
   const options = { parse_mode: 'HTML' as const, reply_markup: card.reply_markup }
 

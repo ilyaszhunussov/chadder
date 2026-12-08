@@ -71,7 +71,7 @@ type Message = {
 | Value | Button |
 | --- | --- |
 | `take:<id>` | Take chat |
-| `assign:<id>` | Assign (opens the operator list) |
+| `assign:<id>` | Assign: the bot sends the admin the operator list in a private chat |
 | `assign_to:<id>:<operatorId>` | Operator picked in the Assign list |
 | `check:<id>` | Check chat |
 | `finish:<id>` | Finish conversation |

@@ -62,7 +62,7 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/identity/token.ts`: verifies identity tokens (HS256, `aud: chadder`); `src/identity/card-fields.ts`: picks card lines from `card.fields`.
 - `src/workspace.ts`: creates the single workspace (siteKey, session secret) on first start.
 - `src/widget/`: widget REST API (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`).
-- `src/bot/`: Telegram bot (`bot.ts`: handlers and `/setup`; `membership.ts`: FR-24 check with a 5-minute cache; `webhook.ts`: webhook route; `texts.ts`: all bot texts; `card.ts`: card rendering; `card-sync.ts` + `card-worker.ts`: post or edit the card from database state).
+- `src/bot/`: Telegram bot (`bot.ts`: handlers and `/setup`; `membership.ts`: FR-24 check with a 5-minute cache; `webhook.ts`: webhook route; `texts.ts`: all bot texts; `card.ts`: card rendering; `card-sync.ts` + `card-worker.ts`: post or edit the card from database state; `assignment.ts`: atomic take, release and assign; `taken-message.ts`: the operator's private message with the start of the conversation).
 - `src/queue.ts`: pg-boss send queue. Card jobs use the `stately` policy keyed by conversation, so bursts collapse and a card is never posted twice; failures retry with backoff (FR-21).
 - `src/dev/send-test-message.ts`: sends a message as a fictional visitor, for trying the bot before the widget exists.
 - `src/db/schema.ts`: Drizzle schema for the seven entities; `src/db/client.ts`: pool and migrator.

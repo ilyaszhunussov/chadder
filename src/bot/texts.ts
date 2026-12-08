@@ -18,4 +18,29 @@ export const texts = {
   welcome: (firstName: string) =>
     `Hi, ${firstName}! New website chats appear in the team group. When you take one, the conversation continues here.`,
   nothingToReply: 'Nothing to reply to yet. New chats appear in the team group.',
+
+  // Take chat, Release, Assign (FR-10, FR-13, FR-14, FR-17)
+  chatNotFound: 'This chat no longer exists.',
+  chatFinished: 'This chat is already finished.',
+  alreadyTaken: (handle: string) => `Already taken by ${handle}`,
+  alreadyYours: 'This chat is already yours. Check your private chat with me.',
+  startBotFirst: 'Open a private chat with me and press Start first, then try again.',
+  tookToast: (n: number) => `You took chat #${n}. Continue in your private chat with me.`,
+  tookDmIntro: (n: number) => `You took chat #${n}. Just reply here — the visitor sees your messages in the widget.`,
+  assignedDmIntro: (admin: string, n: number) =>
+    `${admin} assigned chat #${n} to you. Just reply here — the visitor sees your messages in the widget.`,
+  reassignedAway: (n: number, to: string) => `Chat #${n} was reassigned to ${to}.`,
+  onlyAdminsAssign: 'Only chat admins can assign chats',
+  assignPick: (n: number) => `Assign chat #${n} to:`,
+  assignListSent: 'I sent you the list of operators in our private chat.',
+  noOperators:
+    'Nobody has started the bot yet. Team members need to open a private chat with me and press Start.',
+  assignDone: (n: number, to: string) => `✅ Chat #${n} assigned to ${to}.`,
+  alreadyAssignedTo: (to: string) => `Already assigned to ${to}`,
+  operatorGone: 'This person is no longer in the team group.',
+  notYours: 'This chat is not assigned to you.',
+  released: (n: number) => `↩️ You released chat #${n}. It is back in the team group for anyone to take.`,
+  releasedToast: 'Released',
+  messagesSoFar: 'Messages so far:',
+  comingSoon: 'This button starts working in a later version.',
 } as const

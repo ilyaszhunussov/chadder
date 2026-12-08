@@ -12,6 +12,8 @@ export interface CardData {
   pageUrl: string | null
   firstMessage: string | null
   messageCount: number
+  /** Who took the conversation: "@username", or the first name when there is no username. */
+  assignee?: string | null
 }
 
 export interface RenderedCard {
@@ -36,8 +38,12 @@ function pagePath(url: string): string {
 }
 
 export function renderCard(card: CardData): RenderedCard {
-  const lines: string[] = [`<b>🆕 New chat! · #${card.number}</b>`]
-  if (card.messageCount > 1) lines.push(`💬 ${card.messageCount} messages`)
+  const taken = card.status === 'taken'
+  const lines: string[] = taken
+    ? [`<b>💬 Chat #${card.number} · Already taken by ${escapeHtml(card.assignee ?? 'an operator')}</b>`]
+    : [`<b>🆕 New chat! · #${card.number}</b>`]
+  // The counter follows new messages only while nobody has the conversation (FR-12).
+  if (!taken && card.messageCount > 1) lines.push(`💬 ${card.messageCount} messages`)
   lines.push('')
   for (const field of card.fields) lines.push(`${escapeHtml(field.label)}: ${escapeHtml(field.value)}`)
   if (card.pageUrl) lines.push(`🌐 Page: ${escapeHtml(pagePath(card.pageUrl))}`)
@@ -50,7 +56,10 @@ export function renderCard(card: CardData): RenderedCard {
     reply_markup: {
       inline_keyboard: [
         [
-          { text: '✋ Take chat', callback_data: `take:${card.number}` },
+          // FR-10: once taken, "Take chat" becomes "Check chat" (FR-25).
+          taken
+            ? { text: '👀 Check chat', callback_data: `check:${card.number}` }
+            : { text: '✋ Take chat', callback_data: `take:${card.number}` },
           { text: '👥 Assign', callback_data: `assign:${card.number}` },
         ],
       ],

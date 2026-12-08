@@ -3,9 +3,21 @@
 import { createHmac } from 'node:crypto'
 import { Bot, type Context } from 'grammy'
 import { eq } from 'drizzle-orm'
+import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { operators, workspaces } from '../db/schema.js'
+import type { CardQueue } from '../queue.js'
+import {
+  activeOperators,
+  assignConversation,
+  findConversation,
+  findOperator,
+  releaseConversation,
+  takeConversation,
+} from './assignment.js'
 import { MembershipChecker } from './membership.js'
+import { operatorHandle } from './operators.js'
+import { takenMessage } from './taken-message.js'
 import { texts } from './texts.js'
 
 export const WEBHOOK_PATH = '/api/telegram/webhook'
@@ -15,7 +27,10 @@ export interface CreateBotOptions {
   token: string
   setupCode: string
   db: Db
+  config: Config
   workspaceId: string
+  /** Updates conversation cards in the team group. */
+  cards?: CardQueue
   /** Skips the getMe call; used by tests. */
   botInfo?: NonNullable<NonNullable<ConstructorParameters<typeof Bot>[1]>['botInfo']>
 }
@@ -30,9 +45,24 @@ export function webhookSecret(botToken: string, sessionSecret: string): string {
   return createHmac('sha256', sessionSecret).update(`telegram-webhook:${botToken}`).digest('hex')
 }
 
-export function createBot({ token, setupCode, db, workspaceId, botInfo }: CreateBotOptions): ChadderBot {
+export function createBot({
+  token,
+  setupCode,
+  db,
+  config,
+  workspaceId,
+  cards,
+  botInfo,
+}: CreateBotOptions): ChadderBot {
   const bot = new Bot(token, botInfo ? { botInfo } : {})
   const membership = new MembershipChecker(bot.api)
+
+  // An unhandled error must not fail the webhook: Telegram would resend the same update forever.
+  // Log only the error type and update id, never message content.
+  bot.catch((err) => {
+    const name = err.error instanceof Error ? err.error.name : 'UnknownError'
+    console.error(JSON.stringify({ level: 50, msg: 'bot handler failed', err: name, updateId: err.ctx.update.update_id }))
+  })
 
   const loadWorkspace = async () => {
     const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId))
@@ -91,11 +121,142 @@ export function createBot({ token, setupCode, db, workspaceId, botInfo }: Create
 
   // --- Button presses: members only (FR-24) --------------------------------------
 
-  bot.on('callback_query', async (ctx) => {
+  const refreshCard = (conversationId: string) => cards?.enqueue(conversationId)
+  const handleOf = (from: { username?: string; first_name: string }) =>
+    from.username ? `@${from.username}` : from.first_name
+  const alert = (ctx: Context, text: string) =>
+    ctx.answerCallbackQuery({ text, show_alert: true })
+
+  /** Best effort: editing can fail (message too old, no message on the button) and that is fine. */
+  const tryTo = async (action: () => Promise<unknown>) => {
+    try {
+      await action()
+    } catch {
+      // ignore
+    }
+  }
+
+  const isAdmin = async (groupId: number, userId: number) => {
+    try {
+      const m = await bot.api.getChatMember(groupId, userId)
+      return m.status === 'creator' || m.status === 'administrator'
+    } catch {
+      return false
+    }
+  }
+
+  const sendPrivately = async (chatId: number, text: string, extra: Parameters<typeof bot.api.sendMessage>[2] = {}) => {
+    try {
+      await bot.api.sendMessage(chatId, text, extra)
+    } catch {
+      // The person blocked the bot; nothing else to do here.
+    }
+  }
+
+  bot.on('callback_query:data', async (ctx) => {
     const ws = await loadWorkspace()
-    const allowed = ws.tgGroupId !== null && (await membership.isMember(ws.tgGroupId, ctx.from.id))
-    // Buttons arrive in later tasks; for now only the membership gate exists.
-    await ctx.answerCallbackQuery(allowed ? {} : { text: texts.notMember, show_alert: true })
+    if (ws.tgGroupId === null || !(await membership.isMember(ws.tgGroupId, ctx.from.id))) {
+      return void (await alert(ctx, texts.notMember))
+    }
+    const groupId = ws.tgGroupId
+
+    const match = /^([a-z_]+):(\d+)(?::(\d+))?$/.exec(ctx.callbackQuery.data)
+    if (!match) return void (await ctx.answerCallbackQuery())
+    const [, action, numberText, extra] = match
+    const found = await findConversation(db, workspaceId, Number(numberText))
+    if (!found) return void (await alert(ctx, texts.chatNotFound))
+    const { conversation, assignee } = found
+
+    switch (action) {
+      case 'take': {
+        if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
+        const me = await findOperator(db, workspaceId, ctx.from.id)
+        if (!me) return void (await alert(ctx, texts.startBotFirst))
+        if (assignee) {
+          return void (await alert(ctx, assignee.id === me.id ? texts.alreadyYours : texts.alreadyTaken(operatorHandle(assignee))))
+        }
+        const taken = await takeConversation(db, conversation.id, me.id)
+        if (!taken) {
+          // Someone else won the race (FR-13).
+          const now = await findConversation(db, workspaceId, conversation.number)
+          return void (await alert(ctx, now?.assignee ? texts.alreadyTaken(operatorHandle(now.assignee)) : texts.chatFinished))
+        }
+        await refreshCard(conversation.id)
+        await ctx.answerCallbackQuery({ text: texts.tookToast(conversation.number) })
+        const dm = await takenMessage(db, config, conversation.id, texts.tookDmIntro(conversation.number))
+        await sendPrivately(ctx.from.id, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
+        return
+      }
+
+      case 'assign': {
+        if (!(await isAdmin(groupId, ctx.from.id))) return void (await alert(ctx, texts.onlyAdminsAssign))
+        if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
+        if (!(await findOperator(db, workspaceId, ctx.from.id))) return void (await alert(ctx, texts.startBotFirst))
+        const team = await activeOperators(db, workspaceId)
+        if (team.length === 0) return void (await alert(ctx, texts.noOperators))
+        await sendPrivately(ctx.from.id, texts.assignPick(conversation.number), {
+          reply_markup: {
+            inline_keyboard: team.map((op) => [
+              {
+                text: `${op.id === assignee?.id ? '✓ ' : ''}${op.displayName}${op.tgUsername ? ` (@${op.tgUsername})` : ''}`,
+                callback_data: `assign_to:${conversation.number}:${op.tgUserId}`,
+              },
+            ]),
+          },
+        })
+        return void (await ctx.answerCallbackQuery({ text: texts.assignListSent }))
+      }
+
+      case 'assign_to': {
+        if (!(await isAdmin(groupId, ctx.from.id))) return void (await alert(ctx, texts.onlyAdminsAssign))
+        if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
+        const target = await findOperator(db, workspaceId, Number(extra))
+        if (!target || target.leftGroupAt || !(await membership.isMember(groupId, target.tgUserId))) {
+          return void (await alert(ctx, texts.operatorGone))
+        }
+        if (assignee?.id === target.id) return void (await alert(ctx, texts.alreadyAssignedTo(operatorHandle(target))))
+
+        const assigned = await assignConversation(db, conversation.id, target.id)
+        if (!assigned) return void (await alert(ctx, texts.chatFinished))
+        await refreshCard(conversation.id)
+        await tryTo(() => ctx.editMessageText(texts.assignDone(conversation.number, operatorHandle(target))))
+        await ctx.answerCallbackQuery()
+
+        const dm = await takenMessage(
+          db,
+          config,
+          conversation.id,
+          texts.assignedDmIntro(handleOf(ctx.from), conversation.number),
+        )
+        await sendPrivately(target.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
+        if (assignee) {
+          await db
+            .update(operators)
+            .set({ activeConversationId: null })
+            .where(eq(operators.id, assignee.id))
+          await sendPrivately(assignee.tgUserId, texts.reassignedAway(conversation.number, operatorHandle(target)))
+        }
+        return
+      }
+
+      case 'release': {
+        const me = await findOperator(db, workspaceId, ctx.from.id)
+        const released = me ? await releaseConversation(db, conversation.id, me.id) : undefined
+        if (!released) return void (await alert(ctx, texts.notYours))
+        await refreshCard(conversation.id)
+        await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
+        await ctx.answerCallbackQuery({ text: texts.releasedToast })
+        await ctx.reply(texts.released(conversation.number))
+        return
+      }
+
+      case 'check': // Check chat: task 9
+      case 'finish': // Finish conversation: task 8
+        return void (await ctx.answerCallbackQuery({ text: texts.comingSoon, show_alert: true }))
+
+      default:
+        return void (await ctx.answerCallbackQuery())
+    }
   })
 
   return { bot, membership }

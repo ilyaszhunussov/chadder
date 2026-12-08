@@ -1,0 +1,72 @@
+// The private message an operator gets when a conversation becomes theirs (SC-3, FR-14):
+// who the visitor is, the start of the conversation, and Finish / Release buttons.
+import { asc, eq } from 'drizzle-orm'
+import type { InlineKeyboardMarkup } from 'grammy/types'
+import type { Config } from '../config.js'
+import type { Db } from '../db/client.js'
+import { conversations, messages, operators, visitors } from '../db/schema.js'
+import { resolveCardFields } from '../identity/card-fields.js'
+import { escapeHtml } from './card.js'
+
+const TELEGRAM_LIMIT = 4096
+const SAFETY = 200
+
+export function conversationButtons(number: number): InlineKeyboardMarkup {
+  return {
+    inline_keyboard: [
+      [
+        { text: '✅ Finish conversation', callback_data: `finish:${number}` },
+        { text: '↩️ Release', callback_data: `release:${number}` },
+      ],
+    ],
+  }
+}
+
+export async function takenMessage(
+  db: Db,
+  config: Config,
+  conversationId: string,
+  intro: string,
+): Promise<{ text: string; reply_markup: InlineKeyboardMarkup }> {
+  const [row] = await db
+    .select({ conversation: conversations, visitor: visitors })
+    .from(conversations)
+    .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
+    .where(eq(conversations.id, conversationId))
+  const { conversation, visitor } = row!
+
+  const history = await db
+    .select({ authorType: messages.authorType, text: messages.text, operator: operators.displayName })
+    .from(messages)
+    .leftJoin(operators, eq(messages.authorId, operators.id))
+    .where(eq(messages.conversationId, conversationId))
+    .orderBy(asc(messages.createdAt), asc(messages.id))
+
+  const visitorName = (visitor.attributes.name as string | undefined)?.split(/\s+/)[0] ?? 'Visitor'
+  const head = [escapeHtml(intro), '']
+  for (const field of resolveCardFields(visitor.attributes, config.card.fields)) {
+    head.push(`${escapeHtml(field.label)}: ${escapeHtml(field.value)}`)
+  }
+  head.push('', `<b>${escapeHtml('Messages so far:')}</b>`)
+
+  const lines = history.map((m) => {
+    const who = m.authorType === 'visitor' ? visitorName : m.authorType === 'operator' ? (m.operator ?? 'Operator') : 'System'
+    return `${escapeHtml(who)}: ${escapeHtml(m.text ?? '')}`
+  })
+
+  // Keep the most recent messages that fit into one Telegram message.
+  const budget = TELEGRAM_LIMIT - SAFETY - head.join('\n').length
+  const kept: string[] = []
+  let used = 0
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!
+    if (used + line.length + 1 > budget) {
+      kept.unshift('…')
+      break
+    }
+    kept.unshift(line)
+    used += line.length + 1
+  }
+
+  return { text: [...head, ...kept].join('\n'), reply_markup: conversationButtons(conversation.number) }
+}

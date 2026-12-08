@@ -27,19 +27,21 @@ let telegram: { bot: ReturnType<typeof createBot>['bot']; webhookSecret: string 
 let cards: CardQueue | undefined
 let stopQueue: (() => Promise<void>) | undefined
 if (config.env.telegramBotToken) {
+  const boss = await startQueue(config.env.databaseUrl)
+  cards = cardQueue(boss)
+  stopQueue = () => boss.stop({ graceful: true })
+
   const { bot } = createBot({
     token: config.env.telegramBotToken,
     setupCode: config.env.setupCode!,
     db,
+    config,
     workspaceId: workspace.id,
+    cards,
   })
   await bot.init()
   telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret) }
-
-  const boss = await startQueue(config.env.databaseUrl)
   await startCardWorker(boss, { db, api: bot.api, config })
-  cards = cardQueue(boss)
-  stopQueue = () => boss.stop({ graceful: true })
 }
 
 const app = await buildApp({ db, config, workspace, telegram, cards, logger: true })

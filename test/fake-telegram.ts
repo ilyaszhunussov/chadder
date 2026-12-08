@@ -127,15 +127,37 @@ export class FakeTelegram {
     })
   }
 
-  callback(from: TgUser, data: string) {
+  callback(from: TgUser, data: string, message?: { chatId: number; messageId: number }) {
     return this.update({
       callback_query: {
         id: String(this.nextUpdateId),
         from: { is_bot: false, ...from },
         chat_instance: 'x',
         data,
+        ...(message
+          ? {
+              message: {
+                message_id: message.messageId,
+                date: Math.floor(Date.now() / 1000),
+                chat: { id: message.chatId, type: message.chatId < 0 ? 'supergroup' : 'private' },
+              },
+            }
+          : {}),
       },
     })
+  }
+
+  /** The text of the last alert/toast shown for a button press. */
+  lastAnswer(): { text?: string; show_alert?: boolean } | undefined {
+    return this.callsOf('answerCallbackQuery').at(-1)?.payload as { text?: string; show_alert?: boolean } | undefined
+  }
+
+  /** The last message the bot sent to a chat, with its id. */
+  lastSent(chatId: number): { messageId: number; text: string; reply_markup?: any } | undefined {
+    const entries = [...this.messages.entries()].filter(([key]) => key.startsWith(`${chatId}:`))
+    const last = entries.at(-1)
+    if (!last) return undefined
+    return { messageId: Number(last[0].split(':')[1]), ...last[1] } as never
   }
 
   private update(body: Record<string, unknown>) {

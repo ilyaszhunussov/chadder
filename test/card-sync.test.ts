@@ -126,9 +126,9 @@ describe('syncCard: one card per conversation, edited in place', () => {
     expect(await cardIdOf(id)).not.toBe(oldCard)
   })
 
-  it('skips cards of conversations that are already taken (tasks 6 and 8 edit those)', async () => {
+  it('skips cards of finished conversations (task 8 edits those)', async () => {
     const id = await send(await newVisitorToken(), 'Hello')
-    await db.update(conversations).set({ status: 'taken' }).where(eq(conversations.id, id))
+    await db.update(conversations).set({ status: 'finished' }).where(eq(conversations.id, id))
     expect(await syncCard(deps(), id)).toBe('skipped')
     expect(tg.calls).toHaveLength(0)
   })

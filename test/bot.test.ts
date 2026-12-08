@@ -30,7 +30,14 @@ const groupOf = async () =>
 beforeAll(async () => {
   ;({ db, workspace } = await testDb())
   await db.update(workspaces).set({ tgGroupId: null, botInGroup: false }).where(eq(workspaces.id, workspace.id))
-  const { bot } = createBot({ token: BOT_TOKEN, setupCode: SETUP_CODE, db, workspaceId: workspace.id, botInfo: BOT_INFO })
+  const { bot } = createBot({
+    token: BOT_TOKEN,
+    setupCode: SETUP_CODE,
+    db,
+    config: testConfig(),
+    workspaceId: workspace.id,
+    botInfo: BOT_INFO,
+  })
   tg = new FakeTelegram()
   tg.attach(bot)
   secret = webhookSecret(BOT_TOKEN, workspace.sessionSecret)
@@ -156,5 +163,13 @@ describe('membership cache (FR-24: cached for 5 minutes)', () => {
     now += 2 * 60 * 1000
     await checker.isMember(GROUP, 7)
     expect(calls).toBe(2)
+  })
+})
+
+describe('errors inside handlers', () => {
+  it('still answer the webhook with 200, so Telegram does not resend the update', async () => {
+    tg.failures.set('sendMessage', 1)
+    const res = await send(tg.privateMessage(owner, '/start'))
+    expect(res.statusCode).toBe(200)
   })
 })
