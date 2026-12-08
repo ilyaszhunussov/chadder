@@ -1,0 +1,139 @@
+// Conversation rules for the widget side: one open conversation per visitor (task 3),
+// a finished conversation is never reopened (FR-18).
+import { and, asc, desc, eq, ne, sql } from 'drizzle-orm'
+import type { Db } from '../db/client.js'
+import { conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
+
+type Conversation = typeof conversations.$inferSelect
+type Message = typeof messages.$inferSelect
+type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
+
+export interface ConversationView {
+  id: string
+  number: number
+  status: Conversation['status']
+  createdAt: string
+  messages: MessageView[]
+}
+
+export interface MessageView {
+  id: string
+  authorType: Message['authorType']
+  /** Operator's first name only (FR-28); null for visitor and system messages. */
+  operatorName: string | null
+  text: string | null
+  createdAt: string
+}
+
+export async function upsertVisitor(
+  db: Db,
+  workspaceId: string,
+  externalId: string,
+  attributes: Record<string, unknown>,
+): Promise<string> {
+  const [row] = await db
+    .insert(visitors)
+    .values({ workspaceId, externalId, attributes, attributesUpdatedAt: new Date() })
+    .onConflictDoUpdate({
+      target: [visitors.workspaceId, visitors.externalId],
+      set: { attributes, attributesUpdatedAt: new Date() },
+    })
+    .returning({ id: visitors.id })
+  return row!.id
+}
+
+async function findOpen(db: Db | Tx, visitorId: string): Promise<Conversation | undefined> {
+  const [open] = await db
+    .select()
+    .from(conversations)
+    .where(and(eq(conversations.visitorId, visitorId), ne(conversations.status, 'finished')))
+    .limit(1)
+  return open
+}
+
+export async function getOpenConversationView(db: Db, visitorId: string): Promise<ConversationView | null> {
+  const open = await findOpen(db, visitorId)
+  return open ? toView(db, open) : null
+}
+
+/**
+ * Adds a visitor message to the open conversation, or opens a new one (SC-1).
+ * Concurrent first messages from the same visitor end up in the same conversation.
+ */
+export async function addVisitorMessage(
+  db: Db,
+  input: { workspaceId: string; visitorId: string; text: string; pageUrl?: string },
+): Promise<{ conversation: ConversationView; message: MessageView; created: boolean }> {
+  const { conversation, message, created } = await db.transaction(async (tx) => {
+    // Serialize writers per visitor so the open-conversation check and insert are atomic.
+    await tx.select({ id: visitors.id }).from(visitors).where(eq(visitors.id, input.visitorId)).for('update')
+
+    let current = await findOpen(tx, input.visitorId)
+    let created = false
+    if (!current) {
+      const [previous] = await tx
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(eq(conversations.visitorId, input.visitorId))
+        .orderBy(desc(conversations.createdAt))
+        .limit(1)
+      const [counter] = await tx
+        .update(workspaces)
+        .set({ lastConversationNumber: sql`${workspaces.lastConversationNumber} + 1` })
+        .where(eq(workspaces.id, input.workspaceId))
+        .returning({ number: workspaces.lastConversationNumber })
+      ;[current] = await tx
+        .insert(conversations)
+        .values({
+          workspaceId: input.workspaceId,
+          visitorId: input.visitorId,
+          number: counter!.number,
+          previousConversationId: previous?.id ?? null,
+          pageUrl: input.pageUrl ?? null,
+        })
+        .returning()
+      created = true
+    }
+
+    const [message] = await tx
+      .insert(messages)
+      .values({ conversationId: current!.id, authorType: 'visitor', text: input.text })
+      .returning()
+    return { conversation: current!, message: message!, created }
+  })
+
+  return {
+    conversation: await toView(db, conversation),
+    message: messageView(message, null),
+    created,
+  }
+}
+
+async function toView(db: Db, conversation: Conversation): Promise<ConversationView> {
+  const rows = await db
+    .select({ message: messages, operatorName: operators.displayName })
+    .from(messages)
+    .leftJoin(operators, eq(messages.authorId, operators.id))
+    .where(eq(messages.conversationId, conversation.id))
+    .orderBy(asc(messages.createdAt), asc(messages.id))
+  return {
+    id: conversation.id,
+    number: conversation.number,
+    status: conversation.status,
+    createdAt: conversation.createdAt.toISOString(),
+    messages: rows.map((r) => messageView(r.message, r.operatorName)),
+  }
+}
+
+function messageView(message: Message, operatorDisplayName: string | null): MessageView {
+  return {
+    id: message.id,
+    authorType: message.authorType,
+    operatorName:
+      message.authorType === 'operator' && operatorDisplayName
+        ? (operatorDisplayName.split(/\s+/)[0] ?? null)
+        : null,
+    text: message.text,
+    createdAt: message.createdAt.toISOString(),
+  }
+}

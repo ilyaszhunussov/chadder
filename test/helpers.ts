@@ -1,0 +1,59 @@
+import { SignJWT } from 'jose'
+import { inject } from 'vitest'
+import { buildApp } from '../src/app.js'
+import type { Config } from '../src/config.js'
+import { createDb, runMigrations, type Db } from '../src/db/client.js'
+import { ensureWorkspace, type Workspace } from '../src/workspace.js'
+
+export const IDENTITY_SECRET = 'test-identity-secret-at-least-32-chars'
+export const SITE_ORIGIN = 'https://acme.example'
+
+export function testConfig(overrides: Partial<Config['identity']> = {}): Config {
+  return {
+    identity: { mode: 'token', anonymousForm: [], ...overrides },
+    card: { fields: [{ claim: 'name', label: 'Name' }] },
+    widget: {
+      defaultLocale: 'en',
+      position: 'right',
+      color: '#2563eb',
+      greeting: 'Hi! How can we help?',
+      allowedOrigins: [SITE_ORIGIN],
+    },
+    storage: { files: 'postgres' },
+    env: {
+      databaseUrl: inject('databaseUrl'),
+      port: 3000,
+      host: '127.0.0.1',
+      identitySecret: IDENTITY_SECRET,
+    },
+  }
+}
+
+let shared: Promise<{ db: Db; workspace: Workspace; close: () => Promise<void> }> | undefined
+
+/** One migrated database and workspace per test file. */
+export function testDb() {
+  shared ??= (async () => {
+    const { db, pool } = createDb(inject('databaseUrl'))
+    await runMigrations(db)
+    const { workspace } = await ensureWorkspace(db)
+    return { db, workspace, close: () => pool.end() }
+  })()
+  return shared
+}
+
+export async function testApp(config: Config = testConfig()) {
+  const { db, workspace } = await testDb()
+  const app = await buildApp({ db, config, workspace })
+  return { app, db, workspace }
+}
+
+/** An identity token as the website's backend would issue it. */
+export function identityToken(claims: Record<string, unknown> & { sub: string }, secret = IDENTITY_SECRET) {
+  return new SignJWT(claims)
+    .setProtectedHeader({ alg: 'HS256' })
+    .setAudience('chadder')
+    .setIssuedAt()
+    .setExpirationTime('5m')
+    .sign(new TextEncoder().encode(secret))
+}

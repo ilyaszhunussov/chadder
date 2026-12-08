@@ -1,4 +1,5 @@
 // Data model from specs/spec.md, "Data model and statuses".
+import { sql } from 'drizzle-orm'
 import {
   bigint,
   boolean,
@@ -11,6 +12,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   type AnyPgColumn,
 } from 'drizzle-orm/pg-core'
@@ -30,7 +32,12 @@ export const authorType = pgEnum('author_type', ['visitor', 'operator', 'system'
 export const workspaces = pgTable('workspaces', {
   id: id(),
   name: text('name').notNull(),
+  // The widget's siteKey; public, it is embedded in the website's HTML.
   publicKey: text('public_key').notNull().unique(),
+  // Signs visitorTokens issued to the widget. Generated on first start, never leaves the server.
+  sessionSecret: text('session_secret').notNull(),
+  // Last conversation number handed out (#142); incremented atomically.
+  lastConversationNumber: integer('last_conversation_number').notNull().default(0),
   tgGroupId: tgId('tg_group_id'),
   botInGroup: boolean('bot_in_group').notNull().default(false),
   createdAt: createdAt(),
@@ -98,6 +105,10 @@ export const conversations = pgTable(
   },
   (t) => [
     unique('conversations_workspace_number_unique').on(t.workspaceId, t.number),
+    // One open conversation per visitor (work plan, task 3).
+    uniqueIndex('conversations_one_open_per_visitor')
+      .on(t.visitorId)
+      .where(sql`${t.status} <> 'finished'`),
     index('conversations_visitor_idx').on(t.visitorId),
     index('conversations_workspace_created_idx').on(t.workspaceId, t.createdAt),
   ],

@@ -42,7 +42,7 @@ describe('migrations and data model', () => {
     beforeAll(async () => {
       const [ws] = await db
         .insert(workspaces)
-        .values({ name: 'Acme', publicKey: `pk_${Date.now()}` })
+        .values({ name: 'Acme', publicKey: `pk_${Date.now()}`, sessionSecret: 'test' })
         .returning()
       workspaceId = ws!.id
       const [v] = await db.insert(visitors).values({ workspaceId, externalId: '1001' }).returning()

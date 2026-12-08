@@ -10,13 +10,49 @@ Errors are always returned as:
 
 ## Widget → backend (REST)
 
+All widget requests come from the website's origins listed in `widget.allowedOrigins`; other origins get `403 origin_not_allowed`. Every endpoint except `/session` needs the header `Authorization: Bearer <visitorToken>`.
+
+The `visitorToken` is a JWT that Chadder signs with its own session secret (not `CHADDER_IDENTITY_SECRET`); it lives 24 hours. When it expires, the widget calls `/session` again.
+
 | Method and path | Input | Result |
 | --- | --- | --- |
 | `POST /api/widget/session` | siteKey, pageUrl and identityToken (or anonymous form fields) | visitorToken (24 h) and the open conversation with its messages, if any |
 | `GET /api/widget/conversation` | visitorToken | Current conversation and its messages (for reconnecting) |
-| `POST /api/widget/messages` | text, attachmentIds | Message and conversation. If there is no open conversation, a new one is created |
+| `POST /api/widget/messages` | text (1–4000 characters), attachmentIds | `201` with message and conversation. If there is no open conversation, a new one is created |
 | `POST /api/widget/attachments` | File up to 20 MB (multipart) | attachmentId |
 | `POST /api/widget/conversation/end` | visitorToken | Conversation ended by the visitor |
+
+### Shapes
+
+```ts
+type Conversation = {
+  id: string
+  number: number                 // #142 on the card
+  status: 'new' | 'taken' | 'finished'
+  createdAt: string              // ISO 8601
+  messages: Message[]            // oldest first
+}
+
+type Message = {
+  id: string
+  authorType: 'visitor' | 'operator' | 'system'
+  operatorName: string | null    // operator's first name only (FR-28)
+  text: string | null
+  createdAt: string
+}
+```
+
+`POST /session` returns `{ visitorToken, conversation: Conversation | null }`; `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
+
+### Error codes
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `invalid_request`, `invalid_message` | Body does not match the contract |
+| 401 | `invalid_identity_token` | Identity token missing or rejected (FR-7) |
+| 401 | `invalid_visitor_token` | visitorToken missing, invalid or expired |
+| 403 | `origin_not_allowed` | Request from an origin not in `widget.allowedOrigins` |
+| 404 | `unknown_site` | siteKey does not match this instance |
 
 ## Backend → widget (WebSocket `/api/widget/ws`)
 

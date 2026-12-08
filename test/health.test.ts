@@ -1,20 +1,15 @@
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
+import { afterAll, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
-import { createDb, runMigrations } from '../src/db/client.js'
+import { createDb } from '../src/db/client.js'
+import { testApp, testConfig, testDb } from './helpers.js'
 
 describe('GET /health', () => {
-  const { db, pool } = createDb(inject('databaseUrl'))
-
-  beforeAll(async () => {
-    await runMigrations(db)
-  })
-
   afterAll(async () => {
-    await pool.end()
+    await (await testDb()).close()
   })
 
   it('returns 200 when the database is reachable', async () => {
-    const app = buildApp({ db })
+    const { app } = await testApp()
     const res = await app.inject({ method: 'GET', url: '/health' })
     expect(res.statusCode).toBe(200)
     expect(res.json()).toEqual({ status: 'ok' })
@@ -22,8 +17,9 @@ describe('GET /health', () => {
   })
 
   it('returns 503 when the database is unreachable', async () => {
+    const { workspace } = await testDb()
     const broken = createDb('postgres://nobody:nothing@127.0.0.1:1/none')
-    const app = buildApp({ db: broken.db })
+    const app = await buildApp({ db: broken.db, config: testConfig(), workspace })
     const res = await app.inject({ method: 'GET', url: '/health' })
     expect(res.statusCode).toBe(503)
     expect(res.json()).toEqual({ status: 'error', database: 'unavailable' })

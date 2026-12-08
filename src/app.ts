@@ -1,9 +1,15 @@
+import cors from '@fastify/cors'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { sql } from 'drizzle-orm'
+import type { Config } from './config.js'
 import type { Db } from './db/client.js'
+import { widgetRoutes } from './widget/routes.js'
+import type { Workspace } from './workspace.js'
 
 export interface AppOptions {
   db: Db
+  config: Config
+  workspace: Workspace
   logger?: boolean
   /** Where logs go; stdout by default. Used by tests. */
   logStream?: NodeJS.WritableStream
@@ -20,9 +26,29 @@ const loggerOptions = {
   },
 }
 
-export function buildApp({ db, logger = false, logStream }: AppOptions): FastifyInstance {
+export async function buildApp({
+  db,
+  config,
+  workspace,
+  logger = false,
+  logStream,
+}: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: logger ? { ...loggerOptions, ...(logStream ? { stream: logStream } : {}) } : false,
+  })
+
+  // Browsers may call the widget API only from the website's own origins (NFR: security).
+  const allowed = new Set(config.widget.allowedOrigins)
+  app.addHook('onRequest', async (request, reply) => {
+    const origin = request.headers.origin
+    if (origin && request.url.startsWith('/api/widget/') && !allowed.has(origin)) {
+      return reply.code(403).send({ error: { code: 'origin_not_allowed', message: 'Origin not allowed' } })
+    }
+  })
+  await app.register(cors, {
+    origin: (origin, cb) => cb(null, origin !== undefined && allowed.has(origin)),
+    allowedHeaders: ['Content-Type', 'Authorization'],
+    methods: ['GET', 'POST'],
   })
 
   app.get('/health', async (_request, reply) => {
@@ -33,6 +59,8 @@ export function buildApp({ db, logger = false, logStream }: AppOptions): Fastify
       return reply.code(503).send({ status: 'error', database: 'unavailable' })
     }
   })
+
+  await app.register(widgetRoutes, { db, config, workspace })
 
   return app
 }

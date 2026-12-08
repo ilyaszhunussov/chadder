@@ -38,7 +38,7 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 | `docker compose up -d postgres` | Run only PostgreSQL, for local dev and tests |
 | `npm run dev` | Run the server with reload (needs `DATABASE_URL`) |
 | `npm test` | Run all tests; each run creates a fresh `chadder_test` database next to `DATABASE_URL` (default `postgres://chadder:chadder@localhost:5432/chadder`) |
-| `npm run typecheck` | TypeScript check |
+| `npm run typecheck` | TypeScript check of `src/` and `test/` |
 | `npm run db:generate` | Generate a migration in `drizzle/` after changing `src/db/schema.ts` |
 
 Migrations are applied automatically on startup. Never edit a migration that is already committed; generate a new one.
@@ -57,9 +57,11 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/app.ts`: Fastify app factory (`buildApp`), used by tests via `app.inject`.
 - `src/config.ts`: loads and validates `chadder.config.yaml` + env (`loadConfig`); throws `ConfigError` with a list of problems.
 - `src/identity/token.ts`: verifies identity tokens (HS256, `aud: chadder`); `src/identity/card-fields.ts`: picks card lines from `card.fields`.
+- `src/workspace.ts`: creates the single workspace (siteKey, session secret) on first start.
+- `src/widget/`: widget REST API (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`).
 - `src/db/schema.ts`: Drizzle schema for the seven entities; `src/db/client.ts`: pool and migrator.
 - `drizzle/`: generated SQL migrations (committed).
-- `test/`: Vitest tests against a real PostgreSQL.
+- `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config and identity tokens.
 - `specs/`: specification and contracts.
 
 Planned: `src/bot/` (task 4), `widget/` (task 11), `examples/test-site/` (task 12).

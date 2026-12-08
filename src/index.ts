@@ -1,6 +1,7 @@
 import { buildApp } from './app.js'
 import { ConfigError, loadConfig, type Config } from './config.js'
 import { createDb, runMigrations } from './db/client.js'
+import { ensureWorkspace } from './workspace.js'
 
 let config: Config
 try {
@@ -17,8 +18,11 @@ const { db, pool } = createDb(config.env.databaseUrl)
 
 // Migrations run before the service accepts requests (spec: "Architecture and stack").
 await runMigrations(db)
+const { workspace, created } = await ensureWorkspace(db)
 
-const app = buildApp({ db, logger: true })
+const app = await buildApp({ db, config, workspace, logger: true })
+// The siteKey is public (it goes into the website's HTML), so logging it is safe.
+app.log.info({ siteKey: workspace.publicKey, created }, 'workspace ready')
 
 const shutdown = async () => {
   await app.close()

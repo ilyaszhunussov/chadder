@@ -260,7 +260,7 @@ The model has seven entities and is stored in PostgreSQL. Chadder's database is 
 
 | Entity | Key fields |
 | --- | --- |
-| Workspace | id, name, public_key, tg_group_id, bot_in_group (yes/no) |
+| Workspace | id, name, public_key (the widget's siteKey), session_secret (signs visitorTokens), last_conversation_number, tg_group_id, bot_in_group (yes/no) |
 | Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at |
 | Operator | id, workspace_id, tg_user_id, tg_username, display_name, active_conversation_id, left_group_at |
 | Conversation | id, number, workspace_id, visitor_id, status, assignee_id, finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, created_at, finished_at |
@@ -355,7 +355,12 @@ For websites without a login. Before the first message the widget can show a for
 
 ## Configuration
 
-One Chadder instance serves one website and one Telegram group. Settings live in `chadder.config.yaml`, secrets in `.env`. The config is validated against a schema at startup: if it is invalid, the service refuses to start and says what is wrong. See [`chadder.config.example.yaml`](../chadder.config.example.yaml) and [`.env.example`](../.env.example).
+One Chadder instance serves one website and one Telegram group. Settings live in `chadder.config.yaml`, secrets in `.env`. The config is validated against a schema at startup: if it is invalid, the service refuses to start and says what is wrong.
+
+On first start Chadder creates its workspace and generates two values, both stored in its database:
+
+- **siteKey** (`pk_…`): the public key the website passes to `Chadder.init`. It is not secret, since it ends up in the website's HTML. Chadder prints it in the startup log, and the bot shows it after `/setup` (task 4).
+- **Session secret**: signs the widget's `visitorToken`. It never leaves the server and is separate from `CHADDER_IDENTITY_SECRET`, so the website cannot create widget sessions on its own. See [`chadder.config.example.yaml`](../chadder.config.example.yaml) and [`.env.example`](../.env.example).
 
 | Variable in .env | Purpose |
 | --- | --- |
