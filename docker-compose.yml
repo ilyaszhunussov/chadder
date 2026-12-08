@@ -20,6 +20,11 @@ services:
     environment:
       DATABASE_URL: postgres://chadder:chadder@postgres:5432/chadder
       PORT: "3000"
+      CHADDER_CONFIG: /app/chadder.config.yaml
+      # Development-only secret. Real deployments set their own in .env.
+      CHADDER_IDENTITY_SECRET: dev-only-secret-change-me-0123456789
+    volumes:
+      - ./chadder.config.example.yaml:/app/chadder.config.yaml:ro
     ports:
       - "3000:3000"
     depends_on:

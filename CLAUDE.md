@@ -34,7 +34,7 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 
 | Command | What it does |
 | --- | --- |
-| `docker compose up` | Run PostgreSQL and Chadder; http://localhost:3000/health |
+| `docker compose up` | Run PostgreSQL and Chadder with the example config and a dev-only secret; http://localhost:3000/health |
 | `docker compose up -d postgres` | Run only PostgreSQL, for local dev and tests |
 | `npm run dev` | Run the server with reload (needs `DATABASE_URL`) |
 | `npm test` | Run all tests; each run creates a fresh `chadder_test` database next to `DATABASE_URL` (default `postgres://chadder:chadder@localhost:5432/chadder`) |
@@ -55,6 +55,8 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 
 - `src/index.ts`: entry point; runs migrations, then starts the server.
 - `src/app.ts`: Fastify app factory (`buildApp`), used by tests via `app.inject`.
+- `src/config.ts`: loads and validates `chadder.config.yaml` + env (`loadConfig`); throws `ConfigError` with a list of problems.
+- `src/identity/token.ts`: verifies identity tokens (HS256, `aud: chadder`); `src/identity/card-fields.ts`: picks card lines from `card.fields`.
 - `src/db/schema.ts`: Drizzle schema for the seven entities; `src/db/client.ts`: pool and migrator.
 - `drizzle/`: generated SQL migrations (committed).
 - `test/`: Vitest tests against a real PostgreSQL.

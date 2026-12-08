@@ -1,15 +1,19 @@
 import { buildApp } from './app.js'
+import { ConfigError, loadConfig, type Config } from './config.js'
 import { createDb, runMigrations } from './db/client.js'
 
-const databaseUrl = process.env.DATABASE_URL
-if (!databaseUrl) {
-  console.error('DATABASE_URL is not set')
-  process.exit(1)
+let config: Config
+try {
+  config = loadConfig()
+} catch (e) {
+  if (e instanceof ConfigError) {
+    console.error(e.message)
+    process.exit(1)
+  }
+  throw e
 }
-const port = Number(process.env.PORT ?? 3000)
-const host = process.env.HOST ?? '0.0.0.0'
 
-const { db, pool } = createDb(databaseUrl)
+const { db, pool } = createDb(config.env.databaseUrl)
 
 // Migrations run before the service accepts requests (spec: "Architecture and stack").
 await runMigrations(db)
@@ -24,4 +28,4 @@ const shutdown = async () => {
 process.on('SIGTERM', shutdown)
 process.on('SIGINT', shutdown)
 
-await app.listen({ port, host })
+await app.listen({ port: config.env.port, host: config.env.host })

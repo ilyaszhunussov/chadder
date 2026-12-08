@@ -1,0 +1,123 @@
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { ConfigError, loadConfig } from '../src/config.js'
+
+const SECRET = 'a'.repeat(32)
+const baseEnv = {
+  DATABASE_URL: 'postgres://chadder:chadder@localhost:5432/chadder',
+  CHADDER_IDENTITY_SECRET: SECRET,
+}
+
+function writeConfig(yaml: string): string {
+  const dir = mkdtempSync(join(tmpdir(), 'chadder-config-'))
+  const path = join(dir, 'chadder.config.yaml')
+  writeFileSync(path, yaml)
+  return path
+}
+
+const minimal = `
+identity:
+  mode: token
+card:
+  fields:
+    - { claim: name, label: Name }
+widget:
+  allowedOrigins: [https://example.com]
+`
+
+function errorOf(fn: () => unknown): ConfigError {
+  try {
+    fn()
+  } catch (e) {
+    if (e instanceof ConfigError) return e
+    throw e
+  }
+  throw new Error('expected ConfigError')
+}
+
+describe('config loading', () => {
+  it('loads the example config shipped in the repository', () => {
+    const config = loadConfig({ path: 'chadder.config.example.yaml', env: baseEnv })
+    expect(config.identity.mode).toBe('token')
+    expect(config.card.fields.map((f) => f.claim)).toContain('meta.companyName')
+    expect(config.widget.allowedOrigins).toEqual(['https://example.com'])
+  })
+
+  it('fills in defaults for optional settings', () => {
+    const config = loadConfig({ path: writeConfig(minimal), env: baseEnv })
+    expect(config.identity.anonymousForm).toEqual([])
+    expect(config.widget).toMatchObject({ defaultLocale: 'en', position: 'right', color: '#2563eb' })
+    expect(config.storage.files).toBe('postgres')
+    expect(config.env.port).toBe(3000)
+  })
+
+  it('refuses to start when the config file is missing, naming the path', () => {
+    const err = errorOf(() => loadConfig({ path: '/nope/chadder.config.yaml', env: baseEnv }))
+    expect(err.message).toContain('/nope/chadder.config.yaml')
+  })
+
+  it('refuses invalid YAML', () => {
+    const err = errorOf(() => loadConfig({ path: writeConfig('identity: [unclosed'), env: baseEnv }))
+    expect(err.message).toMatch(/YAML/i)
+  })
+
+  it('says exactly which setting is wrong', () => {
+    const bad = minimal
+      .replace('mode: token', 'mode: magic')
+      .replace('widget:', 'widget:\n  position: middle')
+    const err = errorOf(() => loadConfig({ path: writeConfig(bad), env: baseEnv }))
+    expect(err.issues.some((i) => i.startsWith('identity.mode'))).toBe(true)
+    expect(err.issues.some((i) => i.startsWith('widget.position'))).toBe(true)
+  })
+
+  it('rejects a colour that is not a hex code and an origin that is not a URL', () => {
+    const bad = minimal.replace(
+      'allowedOrigins: [https://example.com]',
+      'allowedOrigins: [example.com]\n  color: blue',
+    )
+    const err = errorOf(() => loadConfig({ path: writeConfig(bad), env: baseEnv }))
+    expect(err.issues.some((i) => i.startsWith('widget.color'))).toBe(true)
+    expect(err.issues.some((i) => i.startsWith('widget.allowedOrigins'))).toBe(true)
+  })
+
+  it('requires DATABASE_URL', () => {
+    const err = errorOf(() =>
+      loadConfig({ path: writeConfig(minimal), env: { CHADDER_IDENTITY_SECRET: SECRET } }),
+    )
+    expect(err.issues.some((i) => i.startsWith('DATABASE_URL'))).toBe(true)
+  })
+
+  it('requires a long enough CHADDER_IDENTITY_SECRET in token mode, without echoing it', () => {
+    const err = errorOf(() =>
+      loadConfig({
+        path: writeConfig(minimal),
+        env: { ...baseEnv, CHADDER_IDENTITY_SECRET: 'short-secret' },
+      }),
+    )
+    expect(err.issues.some((i) => i.startsWith('CHADDER_IDENTITY_SECRET'))).toBe(true)
+    expect(err.message).not.toContain('short-secret')
+  })
+
+  it('does not need the identity secret in anonymous mode', () => {
+    const anon = minimal.replace('mode: token', 'mode: anonymous')
+    const config = loadConfig({
+      path: writeConfig(anon),
+      env: { DATABASE_URL: baseEnv.DATABASE_URL },
+    })
+    expect(config.identity.mode).toBe('anonymous')
+  })
+
+  it('requires the S3 variables when files are stored in S3', () => {
+    const s3 = minimal + 'storage:\n  files: s3\n'
+    const err = errorOf(() => loadConfig({ path: writeConfig(s3), env: baseEnv }))
+    expect(err.issues.some((i) => i.startsWith('S3_BUCKET'))).toBe(true)
+  })
+
+  it('needs at least one card field', () => {
+    const noFields = minimal.replace('    - { claim: name, label: Name }\n', '').replace('fields:', 'fields: []')
+    const err = errorOf(() => loadConfig({ path: writeConfig(noFields), env: baseEnv }))
+    expect(err.issues.some((i) => i.startsWith('card.fields'))).toBe(true)
+  })
+})
