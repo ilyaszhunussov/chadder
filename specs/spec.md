@@ -126,18 +126,22 @@ Each conversation gets one card, which the bot edits when the status changes. Bo
 
 ```text
 🆕 New chat! · #142
+💬 3 messages              ← only after the second message
 
-👤 Jane Doe (@jane)
-🏢 Acme GmbH · company ID 42
-🧑‍💼 Account manager ID 7
-✉️ jane@acme.example
-📞 +1 555 0100
+Name: Jane Doe
+Username: jane
+Company: Acme GmbH
+Company ID: 42
+Email: jane@acme.example
+Phone: +1 555 0100
 🌐 Page: /pricing
 
 💬 "Hi! I can't upload my invoice — the Upload button does nothing."
 
 [ ✋ Take chat ]  [ 👥 Assign ]
 ```
+
+Each field line is `<label>: <value>` from `card.fields`, in config order. Visitor input is escaped, so it cannot inject Telegram formatting. If someone deletes the card, the next update posts a new one.
 
 | State | Card header | Buttons |
 | --- | --- | --- |

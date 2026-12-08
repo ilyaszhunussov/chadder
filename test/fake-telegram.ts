@@ -26,6 +26,10 @@ export class FakeTelegram {
   calls: ApiCall[] = []
   /** Status per user id; users not listed are unknown to the chat (Telegram answers 400). */
   members = new Map<number, MemberStatus>()
+  /** Messages the bot has posted, by `${chatId}:${messageId}`. */
+  messages = new Map<string, { text: string; reply_markup?: unknown }>()
+  /** Make the next N calls of a method fail like a Telegram outage (HTTP 500). */
+  failures = new Map<string, number>()
   private nextMessageId = 1000
   private nextUpdateId = 1
 
@@ -38,6 +42,11 @@ export class FakeTelegram {
   }
 
   private answer(method: string, p: Record<string, unknown>) {
+    const failing = this.failures.get(method) ?? 0
+    if (failing > 0) {
+      this.failures.set(method, failing - 1)
+      return { ok: false, error_code: 500, description: 'Internal Server Error' }
+    }
     switch (method) {
       case 'getChatMember': {
         const status = this.members.get(p.user_id as number) ?? 'unknown'
@@ -46,16 +55,28 @@ export class FakeTelegram {
         }
         return { ok: true, result: { status, user: { id: p.user_id, is_bot: false, first_name: 'X' } } }
       }
-      case 'sendMessage':
+      case 'sendMessage': {
+        const message_id = this.nextMessageId++
+        this.messages.set(`${p.chat_id}:${message_id}`, { text: p.text as string, reply_markup: p.reply_markup })
         return {
           ok: true,
-          result: {
-            message_id: this.nextMessageId++,
-            date: Math.floor(Date.now() / 1000),
-            chat: { id: p.chat_id },
-            text: p.text,
-          },
+          result: { message_id, date: Math.floor(Date.now() / 1000), chat: { id: p.chat_id }, text: p.text },
         }
+      }
+      case 'editMessageText': {
+        const key = `${p.chat_id}:${p.message_id}`
+        const current = this.messages.get(key)
+        if (!current) return { ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }
+        if (current.text === p.text && JSON.stringify(current.reply_markup) === JSON.stringify(p.reply_markup)) {
+          return {
+            ok: false,
+            error_code: 400,
+            description: 'Bad Request: message is not modified: specified new message content and reply markup are exactly the same',
+          }
+        }
+        this.messages.set(key, { text: p.text as string, reply_markup: p.reply_markup })
+        return { ok: true, result: true }
+      }
       default:
         return { ok: true, result: true }
     }
@@ -67,8 +88,14 @@ export class FakeTelegram {
       .map((c) => c.payload.text as string)
   }
 
+  /** Calls of one method, optionally to one chat. */
+  callsOf(method: string, chatId?: number): ApiCall[] {
+    return this.calls.filter((c) => c.method === method && (chatId === undefined || c.payload.chat_id === chatId))
+  }
+
   reset(): void {
     this.calls = []
+    this.failures.clear()
   }
 
   // --- updates --------------------------------------------------------------------

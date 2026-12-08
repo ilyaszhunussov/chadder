@@ -40,6 +40,7 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 | `npm test` | Run all tests; each run creates a fresh `chadder_test` database next to `DATABASE_URL` (default `postgres://chadder:chadder@localhost:5432/chadder`) |
 | `npm run typecheck` | TypeScript check of `src/` and `test/` |
 | `npm run db:generate` | Generate a migration in `drizzle/` after changing `src/db/schema.ts` |
+| `docker compose exec chadder node dist/dev/send-test-message.js "Hello" [visitor-id]` | Send a message as a fictional visitor (needs the bot set up) |
 
 To try the bot locally: create a test bot with @BotFather, put `TELEGRAM_BOT_TOKEN`, `SETUP_CODE` and `PUBLIC_URL` in `.env`, run `cloudflared tunnel --url http://localhost:3000` and use the https address it prints as `PUBLIC_URL`, then `docker compose up`.
 
@@ -61,7 +62,9 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/identity/token.ts`: verifies identity tokens (HS256, `aud: chadder`); `src/identity/card-fields.ts`: picks card lines from `card.fields`.
 - `src/workspace.ts`: creates the single workspace (siteKey, session secret) on first start.
 - `src/widget/`: widget REST API (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`).
-- `src/bot/`: Telegram bot (`bot.ts`: handlers and `/setup`; `membership.ts`: FR-24 check with a 5-minute cache; `webhook.ts`: webhook route; `texts.ts`: all bot texts).
+- `src/bot/`: Telegram bot (`bot.ts`: handlers and `/setup`; `membership.ts`: FR-24 check with a 5-minute cache; `webhook.ts`: webhook route; `texts.ts`: all bot texts; `card.ts`: card rendering; `card-sync.ts` + `card-worker.ts`: post or edit the card from database state).
+- `src/queue.ts`: pg-boss send queue. Card jobs use the `stately` policy keyed by conversation, so bursts collapse and a card is never posted twice; failures retry with backoff (FR-21).
+- `src/dev/send-test-message.ts`: sends a message as a fictional visitor, for trying the bot before the widget exists.
 - `src/db/schema.ts`: Drizzle schema for the seven entities; `src/db/client.ts`: pool and migrator.
 - `drizzle/`: generated SQL migrations (committed).
 - `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config and identity tokens; `test/fake-telegram.ts` stands in for the Telegram Bot API (records calls, delivers updates through the webhook).

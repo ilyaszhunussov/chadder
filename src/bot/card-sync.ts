@@ -1,0 +1,72 @@
+// Posts or edits the conversation card so it matches the database (FR-9, FR-11, FR-12).
+// Runs as a queue job: Telegram errors throw, and the queue retries (FR-21).
+import { and, asc, count, eq } from 'drizzle-orm'
+import { GrammyError, type Api } from 'grammy'
+import type { Config } from '../config.js'
+import type { Db } from '../db/client.js'
+import { conversations, messages, visitors, workspaces } from '../db/schema.js'
+import { resolveCardFields } from '../identity/card-fields.js'
+import { renderCard } from './card.js'
+
+export type SyncResult = 'posted' | 'edited' | 'unchanged' | 'skipped'
+
+export interface CardSyncDeps {
+  db: Db
+  api: Api
+  config: Config
+}
+
+export async function syncCard({ db, api, config }: CardSyncDeps, conversationId: string): Promise<SyncResult> {
+  const [row] = await db
+    .select({ conversation: conversations, visitor: visitors, groupId: workspaces.tgGroupId })
+    .from(conversations)
+    .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
+    .innerJoin(workspaces, eq(conversations.workspaceId, workspaces.id))
+    .where(eq(conversations.id, conversationId))
+  if (!row) return 'skipped'
+  const { conversation, visitor, groupId } = row
+
+  // No team group yet: the card is posted when the bot is set up (task 10 reposts open cards).
+  if (groupId === null) return 'skipped'
+  // Taken and finished cards are edited by tasks 6 and 8.
+  if (conversation.status !== 'new') return 'skipped'
+
+  const visitorMessages = and(eq(messages.conversationId, conversationId), eq(messages.authorType, 'visitor'))
+  const [first] = await db
+    .select({ text: messages.text })
+    .from(messages)
+    .where(visitorMessages)
+    .orderBy(asc(messages.createdAt), asc(messages.id))
+    .limit(1)
+  const [{ total }] = (await db.select({ total: count() }).from(messages).where(visitorMessages)) as [
+    { total: number },
+  ]
+
+  const card = renderCard({
+    number: conversation.number,
+    status: conversation.status,
+    fields: resolveCardFields(visitor.attributes, config.card.fields),
+    pageUrl: conversation.pageUrl,
+    firstMessage: first?.text ?? null,
+    messageCount: total,
+  })
+  const options = { parse_mode: 'HTML' as const, reply_markup: card.reply_markup }
+
+  if (conversation.tgCardMessageId !== null) {
+    try {
+      await api.editMessageText(groupId, conversation.tgCardMessageId, card.text, options)
+      return 'edited'
+    } catch (e) {
+      if (e instanceof GrammyError && /message is not modified/i.test(e.description)) return 'unchanged'
+      // Someone deleted the card: post a fresh one below.
+      if (!(e instanceof GrammyError && /message to edit not found/i.test(e.description))) throw e
+    }
+  }
+
+  const sent = await api.sendMessage(groupId, card.text, options)
+  await db
+    .update(conversations)
+    .set({ tgCardMessageId: sent.message_id })
+    .where(eq(conversations.id, conversationId))
+  return 'posted'
+}

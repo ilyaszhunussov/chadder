@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { verifyIdentityToken } from '../identity/token.js'
+import type { CardQueue } from '../queue.js'
 import type { Workspace } from '../workspace.js'
 import { addVisitorMessage, getOpenConversationView, upsertVisitor } from './conversations.js'
 import { issueVisitorToken, verifyVisitorToken, type VisitorSession } from './visitor-token.js'
@@ -14,6 +15,8 @@ export interface WidgetRoutesOptions {
   db: Db
   config: Config
   workspace: Workspace
+  /** Posts or updates the conversation card in Telegram; absent when the bot is disabled. */
+  cards?: CardQueue
 }
 
 function sendError(reply: FastifyReply, status: number, code: string, message: string) {
@@ -31,7 +34,7 @@ const messageBody = z.object({
   attachmentIds: z.array(z.string()).max(0, 'attachments arrive in a later version').optional(),
 })
 
-export async function widgetRoutes(app: FastifyInstance, { db, config, workspace }: WidgetRoutesOptions) {
+export async function widgetRoutes(app: FastifyInstance, { db, config, workspace, cards }: WidgetRoutesOptions) {
   async function authenticate(request: FastifyRequest, reply: FastifyReply): Promise<VisitorSession | null> {
     const header = request.headers.authorization
     const token = header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined
@@ -96,6 +99,13 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       { conversationId: result.conversation.id, created: result.created },
       'visitor message stored',
     )
+    // FR-9 / FR-12: the card appears on the first message and its counter follows later ones,
+    // until someone takes the conversation.
+    if (cards && result.conversation.status === 'new') {
+      await cards.enqueue(result.conversation.id).catch((e: Error) => {
+        request.log.error({ conversationId: result.conversation.id, err: e.name }, 'card enqueue failed')
+      })
+    }
     return reply.code(201).send({ message: result.message, conversation: result.conversation })
   })
 }

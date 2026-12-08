@@ -80,7 +80,7 @@ type Message = {
 | `history:<today\|7d\|30d\|all>:<page>` | History period and page |
 | `history_open:<id>` | Open a transcript from History |
 
-`<id>` is the conversation id. Telegram limits `callback_data` to 64 bytes.
+`<id>` is the conversation **number** (the #142 shown on the card), not its UUID: Telegram limits `callback_data` to 64 bytes, and `assign_to` with two UUIDs would not fit. `<operatorId>` is the operator's Telegram user id.
 
 Bot commands:
 

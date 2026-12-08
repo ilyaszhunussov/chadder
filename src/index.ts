@@ -2,6 +2,8 @@ import { buildApp } from './app.js'
 import { ALLOWED_UPDATES, createBot, WEBHOOK_PATH, webhookSecret } from './bot/bot.js'
 import { ConfigError, loadConfig, type Config } from './config.js'
 import { createDb, runMigrations } from './db/client.js'
+import { startCardWorker } from './bot/card-worker.js'
+import { cardQueue, startQueue, type CardQueue } from './queue.js'
 import { ensureWorkspace } from './workspace.js'
 
 let config: Config
@@ -22,6 +24,8 @@ await runMigrations(db)
 const { workspace, created } = await ensureWorkspace(db)
 
 let telegram: { bot: ReturnType<typeof createBot>['bot']; webhookSecret: string } | undefined
+let cards: CardQueue | undefined
+let stopQueue: (() => Promise<void>) | undefined
 if (config.env.telegramBotToken) {
   const { bot } = createBot({
     token: config.env.telegramBotToken,
@@ -31,9 +35,14 @@ if (config.env.telegramBotToken) {
   })
   await bot.init()
   telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret) }
+
+  const boss = await startQueue(config.env.databaseUrl)
+  await startCardWorker(boss, { db, api: bot.api, config })
+  cards = cardQueue(boss)
+  stopQueue = () => boss.stop({ graceful: true })
 }
 
-const app = await buildApp({ db, config, workspace, telegram, logger: true })
+const app = await buildApp({ db, config, workspace, telegram, cards, logger: true })
 // The siteKey is public (it goes into the website's HTML), so logging it is safe.
 app.log.info({ siteKey: workspace.publicKey, created }, 'workspace ready')
 
@@ -51,6 +60,7 @@ if (!telegram) {
 
 const shutdown = async () => {
   await app.close()
+  await stopQueue?.()
   await pool.end()
   process.exit(0)
 }
