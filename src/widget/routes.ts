@@ -1,5 +1,6 @@
 // Widget REST API (contracts: "Widget → backend").
 import multipart from '@fastify/multipart'
+import websocket from '@fastify/websocket'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
 import {
@@ -27,6 +28,8 @@ import {
   upsertVisitor,
   visitorAttributes,
 } from './conversations.js'
+import { type LiveHub } from './live.js'
+import { MESSAGES_PER_MINUTE, slidingWindow, UPLOADS_PER_MINUTE, type RateLimit } from './rate-limit.js'
 import { issueVisitorToken, verifyVisitorToken, type VisitorSession } from './visitor-token.js'
 
 export const MAX_MESSAGE_LENGTH = 4000
@@ -37,6 +40,9 @@ export interface WidgetRoutesOptions {
   workspace: Workspace
   /** Sends cards and messages to Telegram; absent when the bot is disabled. */
   outbox?: Outbox
+  /** Live updates to open widgets. */
+  live: LiveHub
+  limits?: { messages: RateLimit; uploads: RateLimit }
 }
 
 function sendError(reply: FastifyReply, status: number, code: string, message: string) {
@@ -56,8 +62,24 @@ const messageBody = z
   })
   .refine((b) => Boolean(b.text) || (b.attachmentIds?.length ?? 0) > 0, 'text or attachments required')
 
-export async function widgetRoutes(app: FastifyInstance, { db, config, workspace, outbox }: WidgetRoutesOptions) {
+export async function widgetRoutes(app: FastifyInstance, { db, config, workspace, outbox, live, limits: givenLimits }: WidgetRoutesOptions) {
   await app.register(multipart, { limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 0 } })
+  await app.register(websocket)
+  const limits = givenLimits ?? {
+    messages: slidingWindow(MESSAGES_PER_MINUTE, 60_000),
+    uploads: slidingWindow(UPLOADS_PER_MINUTE, 60_000),
+  }
+  const tooMany = (reply: FastifyReply) =>
+    sendError(reply, 429, 'rate_limited', 'Too many messages; please wait a moment and try again')
+
+  // What the widget needs to draw itself (FR-28); none of it is secret.
+  const widgetSettings = {
+    color: config.widget.color,
+    position: config.widget.position,
+    greeting: config.widget.greeting,
+    defaultLocale: config.widget.defaultLocale,
+    privacyPolicyUrl: config.widget.privacyPolicyUrl ?? null,
+  }
 
   async function authenticate(request: FastifyRequest, reply: FastifyReply): Promise<VisitorSession | null> {
     const header = request.headers.authorization
@@ -97,7 +119,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       { visitorId, workspaceId: workspace.id, pageUrl: body.data.pageUrl },
       workspace.sessionSecret,
     )
-    return { visitorToken, conversation: await getOpenConversationView(db, visitorId) }
+    return { visitorToken, widget: widgetSettings, conversation: await getOpenConversationView(db, visitorId) }
   })
 
   app.get('/api/widget/conversation', async (request, reply) => {
@@ -109,6 +131,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
   app.post('/api/widget/messages', async (request, reply) => {
     const session = await authenticate(request, reply)
     if (!session) return reply
+    if (!limits.messages.hit(session.visitorId)) return tooMany(reply)
     const body = messageBody.safeParse(request.body)
     if (!body.success) {
       return sendError(
@@ -168,6 +191,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
   app.post('/api/widget/attachments', async (request, reply) => {
     const session = await authenticate(request, reply)
     if (!session) return reply
+    if (!limits.uploads.hit(session.visitorId)) return tooMany(reply)
     if (!request.isMultipart()) return sendError(reply, 400, 'invalid_request', 'Send the file as multipart/form-data')
 
     const file = await request.file()
@@ -221,6 +245,8 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     const watching = await watcherChats(db, open.conversation.id)
     const finished = await finishConversation(db, open.conversation.id, { by: 'visitor' })
     if (!finished) return sendError(reply, 404, 'no_open_conversation', 'There is no open conversation to end')
+    await live.messageCreated(finished.id, finished.closingMessageId)
+    await live.finished(finished.id, 'visitor')
     request.log.info({ conversationId: finished.id }, 'conversation ended by visitor')
 
     if (outbox) {
@@ -237,5 +263,20 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       await tell().catch((e: Error) => request.log.error({ conversationId: finished.id, err: e.name }, 'telegram enqueue failed'))
     }
     return { conversation: null }
+  })
+
+  // Live updates (contracts: "Backend → widget"). Browsers cannot set headers on a
+  // WebSocket, so the visitorToken comes as ?token=…; request logs never include the query.
+  app.get('/api/widget/ws', { websocket: true }, async (socket, request) => {
+    const token = (request.query as { token?: string }).token
+    const session = token ? await verifyVisitorToken(token, workspace.sessionSecret) : null
+    if (!session || session.workspaceId !== workspace.id) {
+      socket.close(4401, 'invalid visitor token')
+      return
+    }
+    live.add(session.visitorId, socket)
+    // Keep idle connections open through proxies.
+    const ping = setInterval(() => socket.ping(), 25_000)
+    socket.on('close', () => clearInterval(ping))
   })
 }

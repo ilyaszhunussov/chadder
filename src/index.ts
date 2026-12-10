@@ -4,6 +4,7 @@ import { ConfigError, loadConfig, type Config } from './config.js'
 import { createDb, runMigrations } from './db/client.js'
 import { startWorkers } from './bot/workers.js'
 import { outbox as createOutbox, startQueue, type Outbox } from './queue.js'
+import { LiveHub } from './widget/live.js'
 import { ensureWorkspace } from './workspace.js'
 
 let config: Config
@@ -22,6 +23,7 @@ const { db, pool } = createDb(config.env.databaseUrl)
 // Migrations run before the service accepts requests (spec: "Architecture and stack").
 await runMigrations(db)
 const { workspace, created } = await ensureWorkspace(db)
+const live = new LiveHub(db)
 
 let telegram: { bot: ReturnType<typeof createBot>['bot']; webhookSecret: string } | undefined
 let outbox: Outbox | undefined
@@ -38,6 +40,7 @@ if (config.env.telegramBotToken) {
     config,
     workspaceId: workspace.id,
     outbox,
+    live,
   })
   await bot.init()
   // The bot's menu button in private chats (FR-22: History is reachable from the menu).
@@ -55,7 +58,7 @@ if (config.env.telegramBotToken) {
   await startWorkers(boss, { db, api: bot.api, config })
 }
 
-const app = await buildApp({ db, config, workspace, telegram, outbox, logger: true })
+const app = await buildApp({ db, config, workspace, telegram, outbox, live, logger: true })
 // The siteKey is public (it goes into the website's HTML), so logging it is safe.
 app.log.info({ siteKey: workspace.publicKey, created }, 'workspace ready')
 

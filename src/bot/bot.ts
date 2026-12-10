@@ -9,6 +9,7 @@ import { attachments, messages, operators, workspaces } from '../db/schema.js'
 import { cleanFilename, cleanMimeType, MAX_ATTACHMENT_BYTES, saveAttachment } from '../attachments.js'
 import { finishConversation } from '../finish.js'
 import type { Outbox } from '../queue.js'
+import { noLive, type Live } from '../widget/live.js'
 import {
   activeOperators,
   assignConversation,
@@ -43,6 +44,8 @@ export interface CreateBotOptions {
   workspaceId: string
   /** Sends cards and relayed messages to Telegram. */
   outbox?: Outbox
+  /** Pushes updates to open widgets (FR-2, FR-4). */
+  live?: Live
   /** Downloads a file from Telegram by its file_path; replaced in tests. */
   downloadFile?: (filePath: string) => Promise<Buffer>
   /** Skips the getMe call; used by tests. */
@@ -66,6 +69,7 @@ export function createBot({
   config,
   workspaceId,
   outbox,
+  live = noLive,
   downloadFile = (filePath) => telegramDownload(token, filePath),
   botInfo,
 }: CreateBotOptions): ChadderBot {
@@ -123,6 +127,8 @@ export function createBot({
       operatorFirstName: from.first_name,
     })
     if (finished) {
+      await live.messageCreated(conversationId, finished.closingMessageId)
+      await live.finished(conversationId, 'operator')
       await outbox?.card(conversationId)
       for (const chatId of watching) await outbox?.notify(conversationId, chatId, texts.watchEndedByFinish(finished.number))
     }
@@ -162,7 +168,7 @@ export function createBot({
 
   // --- Membership changes (FR-19, FR-20) -------------------------------------------
 
-  const groupDeps = () => ({ db, api: bot.api, config, workspaceId, membership, outbox })
+  const groupDeps = () => ({ db, api: bot.api, config, workspaceId, membership, outbox, live })
 
   // Someone joined or left the team group. Telegram sends these only when the bot is an admin.
   handlers.on('chat_member', async (ctx) => {
@@ -268,12 +274,13 @@ export function createBot({
       const open = await myOpenChats(db, me.id)
       return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
     }
-    await addOperatorMessage(db, {
+    const sent = await addOperatorMessage(db, {
       conversationId: target.chat.id,
       operatorId: me.id,
       text: ctx.message.text,
       tgMessageId: ctx.message.message_id,
     })
+    await live.messageCreated(target.chat.id, sent.id)
     await copyToWatchers(target.chat.id, target.chat.number, operatorHandle(me), ctx.message.text)
   })
 
@@ -317,6 +324,7 @@ export function createBot({
       data,
       messageId: message.id,
     })
+    await live.messageCreated(target.chat.id, message.id)
     const body = [ctx.message.caption ?? '', `📎 ${saved.filename}`].filter(Boolean).join(' ')
     await copyToWatchers(target.chat.id, target.chat.number, operatorHandle(me), body)
   })
@@ -427,6 +435,7 @@ export function createBot({
           return void (await alert(ctx, now?.assignee ? texts.alreadyTaken(operatorHandle(now.assignee)) : texts.chatFinished))
         }
         await refreshCard(conversation.id)
+        await live.assigneeChanged(conversation.id)
         await ctx.answerCallbackQuery({ text: texts.tookToast(conversation.number) })
         const dm = await takenMessage(db, config, conversation.id, texts.tookDmIntro(conversation.number))
         await sendPrivately(ctx.from.id, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
@@ -465,6 +474,7 @@ export function createBot({
         const assigned = await assignConversation(db, conversation.id, target.id, texts.assignedByNote(handleOf(ctx.from)))
         if (!assigned) return void (await alert(ctx, texts.chatFinished))
         await refreshCard(conversation.id)
+        await live.assigneeChanged(conversation.id)
         await tryTo(() => ctx.editMessageText(texts.assignDone(conversation.number, operatorHandle(target))))
         await ctx.answerCallbackQuery()
 
@@ -491,6 +501,7 @@ export function createBot({
         const released = me ? await releaseConversation(db, conversation.id, me.id) : undefined
         if (!released) return void (await alert(ctx, texts.notYours))
         await refreshCard(conversation.id)
+        await live.assigneeChanged(conversation.id)
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
         await ctx.answerCallbackQuery({ text: texts.releasedToast })
         await sendPrivately(ctx.from.id, texts.released(conversation.number))

@@ -9,6 +9,7 @@ import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, operators, watchers, workspaces } from '../db/schema.js'
 import type { Outbox } from '../queue.js'
+import type { Live } from '../widget/live.js'
 import { assignConversation, findOperator } from './assignment.js'
 import type { MembershipChecker } from './membership.js'
 import { operatorHandle } from './operators.js'
@@ -31,6 +32,7 @@ export interface GroupEventDeps {
   workspaceId: string
   membership: MembershipChecker
   outbox?: Outbox
+  live?: Live
 }
 
 /** The owner if they are a person, otherwise the first human admin; never the one who left. */
@@ -42,7 +44,7 @@ export async function pickSuccessor(api: Api, groupId: number, leftUserId: numbe
 
 /** FR-19 / SC-8: someone left the team group or was removed from it. */
 export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: number): Promise<void> {
-  const { db, api, config, workspaceId, membership, outbox } = deps
+  const { db, api, config, workspaceId, membership, outbox, live } = deps
   membership.forget(groupId, userId)
   const leaver = await findOperator(db, workspaceId, userId)
   if (!leaver) return
@@ -69,6 +71,7 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
         .set({ status: 'new', assigneeId: null, assignmentNote: null })
         .where(eq(conversations.id, c.id))
       await outbox?.card(c.id)
+      await live?.assigneeChanged(c.id)
     }
     await api.sendMessage(groupId, texts.leftReleased(operatorHandle(leaver), open.length)).catch(() => undefined)
     return
@@ -88,6 +91,7 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
   for (const c of open) {
     await assignConversation(db, c.id, successor!.id, texts.handedOverNote(operatorHandle(leaver)))
     await outbox?.card(c.id)
+    await live?.assigneeChanged(c.id)
     const dm = await takenMessage(db, config, c.id, texts.inheritedDmIntro(operatorHandle(leaver), c.number))
     await api
       .sendMessage(successor!.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })

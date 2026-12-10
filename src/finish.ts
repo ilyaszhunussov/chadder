@@ -33,16 +33,19 @@ export async function finishConversation(db: Db, conversationId: string, who: Fi
       .returning()
     if (!finished) return undefined
 
-    await tx.insert(messages).values({
-      conversationId,
-      authorType: 'system',
-      text: who.by === 'operator' ? visitorClosingText.byOperator(who.operatorFirstName) : visitorClosingText.byVisitor,
-      // Nothing to deliver to Telegram for a system message.
-      deliveredToTgAt: new Date(),
-    })
+    const [closing] = await tx
+      .insert(messages)
+      .values({
+        conversationId,
+        authorType: 'system',
+        text: who.by === 'operator' ? visitorClosingText.byOperator(who.operatorFirstName) : visitorClosingText.byVisitor,
+        // Nothing to deliver to Telegram for a system message.
+        deliveredToTgAt: new Date(),
+      })
+      .returning({ id: messages.id })
     // Nobody keeps replying into or watching a finished conversation (FR-25).
     await tx.update(operators).set({ activeConversationId: null }).where(eq(operators.activeConversationId, conversationId))
     await tx.delete(watchers).where(eq(watchers.conversationId, conversationId))
-    return finished
+    return { ...finished, closingMessageId: closing!.id }
   })
 }

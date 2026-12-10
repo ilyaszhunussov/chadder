@@ -6,6 +6,10 @@ import { telegramWebhook } from './bot/webhook.js'
 import type { Config } from './config.js'
 import type { Outbox } from './queue.js'
 import type { Db } from './db/client.js'
+import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import { LiveHub } from './widget/live.js'
+import type { RateLimit } from './widget/rate-limit.js'
 import { widgetRoutes } from './widget/routes.js'
 import type { Workspace } from './workspace.js'
 
@@ -16,6 +20,12 @@ export interface AppOptions {
   /** The Telegram bot and its webhook secret; absent when TELEGRAM_BOT_TOKEN is not set. */
   telegram?: { bot: Bot; webhookSecret: string }
   outbox?: Outbox
+  /** Live updates to open widgets; one is created when not given. */
+  live?: LiveHub
+  /** Rate limits for visitors; tests pass their own. */
+  limits?: { messages: RateLimit; uploads: RateLimit }
+  /** Path of the built widget bundle served at /widget.js. */
+  widgetScript?: string
   logger?: boolean
   /** Where logs go; stdout by default. Used by tests. */
   logStream?: NodeJS.WritableStream
@@ -38,6 +48,9 @@ export async function buildApp({
   workspace,
   telegram,
   outbox,
+  live = new LiveHub(db),
+  limits,
+  widgetScript = fileURLToPath(new URL('../widget/dist/chadder.js', import.meta.url)),
   logger = false,
   logStream,
 }: AppOptions): Promise<FastifyInstance> {
@@ -68,7 +81,21 @@ export async function buildApp({
     }
   })
 
-  await app.register(widgetRoutes, { db, config, workspace, outbox })
+  await app.register(widgetRoutes, { db, config, workspace, outbox, live, limits })
+
+  // The widget script for the website's <script> tag (FR-1). Loaded once, then cached.
+  let script: Buffer | undefined
+  app.get('/widget.js', async (_request, reply) => {
+    try {
+      script ??= await readFile(widgetScript)
+    } catch {
+      return reply.code(404).send('// The widget is not built. Run: npm run build:widget\n')
+    }
+    return reply
+      .header('Content-Type', 'text/javascript; charset=utf-8')
+      .header('Cache-Control', 'public, max-age=300')
+      .send(script)
+  })
   if (telegram) await app.register(telegramWebhook, { bot: telegram.bot, secret: telegram.webhookSecret })
 
   return app
