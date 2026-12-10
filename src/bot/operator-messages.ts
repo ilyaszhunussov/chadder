@@ -4,7 +4,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors } from '../db/schema.js'
 import type { Operator } from './assignment.js'
-import { visitorFirstName } from './relay.js'
+import { visitorFirstName } from '../identity/visitor-name.js'
 
 export interface OpenChat {
   id: string

@@ -65,3 +65,28 @@ describe('conversation card (FR-9)', () => {
     expect(text).toBe('<b>🆕 New chat! · #142</b>\n')
   })
 })
+
+describe('finished cards and links (FR-17, FR-18)', () => {
+  it('finished by an operator: who and how long, no buttons', () => {
+    const card = renderCard({ ...base, status: 'finished', finishedBy: 'operator', assignee: '@ilyas', durationMinutes: 14.2 })
+    expect(card.text.split('\n')[0]).toBe('<b>✅ Chat #142 · Finished by @ilyas · 14 min</b>')
+    expect(card.reply_markup).toEqual({ inline_keyboard: [] })
+  })
+
+  it('finished by the visitor', () => {
+    const card = renderCard({ ...base, status: 'finished', finishedBy: 'visitor', messageCount: 3 })
+    expect(card.text.split('\n')[0]).toBe('<b>🔚 Chat #142 · Finished by visitor</b>')
+    expect(card.text).not.toContain('3 messages')
+  })
+
+  it('long conversations show hours', async () => {
+    const { formatDuration } = await import('../src/bot/card.js')
+    expect(formatDuration(0.2)).toBe('1 min')
+    expect(formatDuration(60)).toBe('1 h')
+    expect(formatDuration(125)).toBe('2 h 5 min')
+  })
+
+  it('a new conversation links to the previous one (FR-18)', () => {
+    expect(renderCard({ ...base, previousNumber: 141 }).text.split('\n')[1]).toBe('↩️ Previous chat: #141')
+  })
+})

@@ -8,7 +8,7 @@ import type { Db } from '../src/db/client.js'
 import { conversations, operators, workspaces } from '../src/db/schema.js'
 import type { Workspace } from '../src/workspace.js'
 import { BOT_INFO, BOT_TOKEN, deliver, FakeTelegram, type TgUser } from './fake-telegram.js'
-import { identityToken, testConfig, testDb } from './helpers.js'
+import { identityToken, inlineOutbox, testConfig, testDb } from './helpers.js'
 
 const GROUP = -100_600
 const ilyas: TgUser = { id: 11, first_name: 'Ilyas', username: 'ilyas' } // group owner (admin)
@@ -68,11 +68,7 @@ beforeAll(async () => {
     config,
     workspaceId: workspace.id,
     botInfo: BOT_INFO,
-    // Cards are synced right away instead of through the queue.
-    outbox: {
-      card: async (id) => void (await syncCard({ db, api: created.bot.api, config }, id)),
-      relay: async () => undefined,
-    },
+    outbox: inlineOutbox(db, () => created.bot.api, config),
   })
   tg.attach(created.bot)
   botApi = () => created.bot.api

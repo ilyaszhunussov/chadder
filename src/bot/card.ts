@@ -14,6 +14,11 @@ export interface CardData {
   messageCount: number
   /** Who took the conversation: "@username", or the first name when there is no username. */
   assignee?: string | null
+  finishedBy?: 'operator' | 'visitor' | null
+  /** Minutes from the first message to the end. */
+  durationMinutes?: number | null
+  /** FR-18: the visitor's previous conversation. */
+  previousNumber?: number | null
 }
 
 export interface RenderedCard {
@@ -37,13 +42,30 @@ function pagePath(url: string): string {
   }
 }
 
+export function formatDuration(minutes: number): string {
+  const m = Math.max(1, Math.round(minutes))
+  if (m < 60) return `${m} min`
+  const h = Math.floor(m / 60)
+  const rest = m % 60
+  return rest === 0 ? `${h} h` : `${h} h ${rest} min`
+}
+
+function header(card: CardData): string {
+  const n = card.number
+  if (card.status === 'taken') return `💬 Chat #${n} · Already taken by ${escapeHtml(card.assignee ?? 'an operator')}`
+  if (card.status === 'finished') {
+    if (card.finishedBy === 'visitor') return `🔚 Chat #${n} · Finished by visitor`
+    const duration = card.durationMinutes != null ? ` · ${formatDuration(card.durationMinutes)}` : ''
+    return `✅ Chat #${n} · Finished by ${escapeHtml(card.assignee ?? 'an operator')}${duration}`
+  }
+  return `🆕 New chat! · #${n}`
+}
+
 export function renderCard(card: CardData): RenderedCard {
-  const taken = card.status === 'taken'
-  const lines: string[] = taken
-    ? [`<b>💬 Chat #${card.number} · Already taken by ${escapeHtml(card.assignee ?? 'an operator')}</b>`]
-    : [`<b>🆕 New chat! · #${card.number}</b>`]
+  const lines: string[] = [`<b>${header(card)}</b>`]
   // The counter follows new messages only while nobody has the conversation (FR-12).
-  if (!taken && card.messageCount > 1) lines.push(`💬 ${card.messageCount} messages`)
+  if (card.status === 'new' && card.messageCount > 1) lines.push(`💬 ${card.messageCount} messages`)
+  if (card.previousNumber != null) lines.push(`↩️ Previous chat: #${card.previousNumber}`)
   lines.push('')
   for (const field of card.fields) lines.push(`${escapeHtml(field.label)}: ${escapeHtml(field.value)}`)
   if (card.pageUrl) lines.push(`🌐 Page: ${escapeHtml(pagePath(card.pageUrl))}`)
@@ -51,13 +73,16 @@ export function renderCard(card: CardData): RenderedCard {
     lines.push('', `💬 “${escapeHtml(truncate(card.firstMessage, FIRST_MESSAGE_LIMIT))}”`)
   }
 
+  // A finished card has no buttons (spec: "Card and bot messages").
+  if (card.status === 'finished') return { text: lines.join('\n'), reply_markup: { inline_keyboard: [] } }
+
   return {
     text: lines.join('\n'),
     reply_markup: {
       inline_keyboard: [
         [
           // FR-10: once taken, "Take chat" becomes "Check chat" (FR-25).
-          taken
+          card.status === 'taken'
             ? { text: '👀 Check chat', callback_data: `check:${card.number}` }
             : { text: '✋ Take chat', callback_data: `take:${card.number}` },
           { text: '👥 Assign', callback_data: `assign:${card.number}` },

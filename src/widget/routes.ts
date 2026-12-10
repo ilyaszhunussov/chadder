@@ -13,11 +13,13 @@ import {
   visitorFile,
 } from '../attachments.js'
 import type { Config } from '../config.js'
+import { finishConversation } from '../finish.js'
+import { visitorFirstName } from '../identity/visitor-name.js'
 import type { Db } from '../db/client.js'
 import { verifyIdentityToken } from '../identity/token.js'
 import type { Outbox } from '../queue.js'
 import type { Workspace } from '../workspace.js'
-import { addVisitorMessage, getOpenConversationView, upsertVisitor } from './conversations.js'
+import { addVisitorMessage, findOpenConversation, getOpenConversationView, upsertVisitor } from './conversations.js'
 import { issueVisitorToken, verifyVisitorToken, type VisitorSession } from './visitor-token.js'
 
 export const MAX_MESSAGE_LENGTH = 4000
@@ -188,5 +190,29 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       .header('Content-Security-Policy', "default-src 'none'; sandbox")
       .header('Cache-Control', 'private, max-age=3600')
       .send(file.data)
+  })
+
+  // FR-5 / SC-6: the visitor ends the conversation with "End chat".
+  app.post('/api/widget/conversation/end', async (request, reply) => {
+    const session = await authenticate(request, reply)
+    if (!session) return reply
+    const open = await findOpenConversation(db, session.visitorId)
+    if (!open) return sendError(reply, 404, 'no_open_conversation', 'There is no open conversation to end')
+
+    const finished = await finishConversation(db, open.conversation.id, { by: 'visitor' })
+    if (!finished) return sendError(reply, 404, 'no_open_conversation', 'There is no open conversation to end')
+    request.log.info({ conversationId: finished.id }, 'conversation ended by visitor')
+
+    if (outbox) {
+      const tell = async () => {
+        await outbox.card(finished.id)
+        if (open.assigneeTgUserId) {
+          const name = visitorFirstName(open.visitorAttributes)
+          await outbox.notify(finished.id, open.assigneeTgUserId, `🔚 ${name} ended chat #${finished.number}.`)
+        }
+      }
+      await tell().catch((e: Error) => request.log.error({ conversationId: finished.id, err: e.name }, 'telegram enqueue failed'))
+    }
+    return { conversation: null }
   })
 }

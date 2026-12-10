@@ -3,14 +3,12 @@ import { eq } from 'drizzle-orm'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { createBot, webhookSecret } from '../src/bot/bot.js'
-import { syncCard } from '../src/bot/card-sync.js'
-import { relayVisitorMessage } from '../src/bot/relay.js'
 import type { Db } from '../src/db/client.js'
 import { messages, workspaces } from '../src/db/schema.js'
 import type { Outbox } from '../src/queue.js'
 import type { Workspace } from '../src/workspace.js'
 import { BOT_INFO, BOT_TOKEN, deliver, FakeTelegram, type TgUser } from './fake-telegram.js'
-import { identityToken, testConfig, testDb } from './helpers.js'
+import { identityToken, inlineOutbox, testConfig, testDb } from './helpers.js'
 
 const GROUP = -100_800
 const anna: TgUser = { id: 31, first_name: 'Anna', username: 'anna' }
@@ -26,10 +24,7 @@ let secret: string
 let bot: ReturnType<typeof createBot>['bot']
 let seq = 0
 
-const inlineOutbox: Outbox = {
-  card: async (id) => void (await syncCard({ db, api: bot.api, config }, id)),
-  relay: async (_c, messageId) => void (await relayVisitorMessage(db, bot.api, messageId)),
-}
+const outboxNow = (): Outbox => inlineOutbox(db, () => bot.api, config)
 
 function multipart(filename: string, mimeType: string, data: Buffer) {
   const boundary = `----chadder${Date.now()}`
@@ -88,12 +83,12 @@ beforeAll(async () => {
     config,
     workspaceId: workspace.id,
     botInfo: BOT_INFO,
-    outbox: inlineOutbox,
+    outbox: outboxNow(),
     downloadFile: (path) => tg.download(path),
   }))
   tg.attach(bot)
   secret = webhookSecret(BOT_TOKEN, workspace.sessionSecret)
-  app = await buildApp({ db, config, workspace, telegram: { bot, webhookSecret: secret }, outbox: inlineOutbox })
+  app = await buildApp({ db, config, workspace, telegram: { bot, webhookSecret: secret }, outbox: outboxNow() })
   tg.members.set(anna.id, 'member')
   await deliver(app, secret, tg.privateMessage(anna, '/start'))
 })

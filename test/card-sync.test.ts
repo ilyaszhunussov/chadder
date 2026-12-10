@@ -126,11 +126,17 @@ describe('syncCard: one card per conversation, edited in place', () => {
     expect(await cardIdOf(id)).not.toBe(oldCard)
   })
 
-  it('skips cards of finished conversations (task 8 edits those)', async () => {
+  it('a finished conversation gets a card without buttons', async () => {
     const id = await send(await newVisitorToken(), 'Hello')
-    await db.update(conversations).set({ status: 'finished' }).where(eq(conversations.id, id))
-    expect(await syncCard(deps(), id)).toBe('skipped')
-    expect(tg.calls).toHaveLength(0)
+    await syncCard(deps(), id)
+    await db
+      .update(conversations)
+      .set({ status: 'finished', finishedBy: 'visitor', finishedAt: new Date() })
+      .where(eq(conversations.id, id))
+    expect(await syncCard(deps(), id)).toBe('edited')
+    const [edit] = tg.callsOf('editMessageText', GROUP)
+    expect(edit!.payload.text).toContain('Finished by visitor')
+    expect(edit!.payload.reply_markup).toEqual({ inline_keyboard: [] })
   })
 
   it('throws when Telegram is down, so the queue retries (FR-21)', async () => {

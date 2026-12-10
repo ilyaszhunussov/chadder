@@ -7,6 +7,7 @@ import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { attachments, messages, operators, workspaces } from '../db/schema.js'
 import { cleanFilename, cleanMimeType, MAX_ATTACHMENT_BYTES, saveAttachment } from '../attachments.js'
+import { finishConversation } from '../finish.js'
 import type { Outbox } from '../queue.js'
 import {
   activeOperators,
@@ -79,6 +80,25 @@ export function createBot({
   const loadWorkspace = async () => {
     const [ws] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId))
     return ws!
+  }
+
+  /** Why a reply to chat #n was not sent: it is finished, or someone else has it now. */
+  const whyNotSent = async (n: number) => {
+    const found = await findConversation(db, workspaceId, n)
+    return found?.conversation.status === 'finished' ? texts.chatAlreadyFinished(n) : texts.notYourChatToReply(n)
+  }
+
+  /** FR-17: the assignee finishes a conversation; the card and the visitor are updated. */
+  const finishAsOperator = async (conversationId: string, from: { id: number; first_name: string }) => {
+    const me = await findOperator(db, workspaceId, from.id)
+    if (!me) return undefined
+    const finished = await finishConversation(db, conversationId, {
+      by: 'operator',
+      operatorId: me.id,
+      operatorFirstName: from.first_name,
+    })
+    if (finished) await outbox?.card(conversationId)
+    return finished
   }
 
   // --- Team group ---------------------------------------------------------------
@@ -156,6 +176,20 @@ export function createBot({
     })
   })
 
+  // FR-17: /finish ends the active chat (or the only one); /finish 142 ends chat #142.
+  privateChat.command('finish', async (ctx) => {
+    const me = (await findOperator(db, workspaceId, ctx.from.id))!
+    const chats = await myOpenChats(db, me.id)
+    if (chats.length === 0 && !ctx.match.trim()) return void (await ctx.reply(texts.noOpenChats))
+    const wanted = Number(ctx.match.trim().replace(/^#/, ''))
+    const chat = ctx.match.trim()
+      ? chats.find((c) => c.number === wanted)
+      : (chats.find((c) => c.id === me.activeConversationId) ?? (chats.length === 1 ? chats[0] : undefined))
+    if (!chat) return void (await ctx.reply(ctx.match.trim() ? texts.notYours : texts.finishWhich))
+    const finished = await finishAsOperator(chat.id, ctx.from)
+    await ctx.reply(finished ? texts.finishedDm(chat.number) : texts.chatFinished)
+  })
+
   // FR-15: what an operator writes goes to the visitor of the chosen conversation.
   privateChat.on('message:text', async (ctx) => {
     if (ctx.message.text.startsWith('/')) return void (await ctx.reply(texts.nothingToReply))
@@ -164,7 +198,7 @@ export function createBot({
     const target = await resolveTarget(db, me, replied)
     if (!target.ok) {
       if (target.reason === 'not_yours' && replied !== undefined) {
-        return void (await ctx.reply(texts.notYourChatToReply(replied)))
+        return void (await ctx.reply(await whyNotSent(replied)))
       }
       const open = await myOpenChats(db, me.id)
       return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
@@ -184,7 +218,7 @@ export function createBot({
     const target = await resolveTarget(db, me, replied)
     if (!target.ok) {
       if (target.reason === 'not_yours' && replied !== undefined) {
-        return void (await ctx.reply(texts.notYourChatToReply(replied)))
+        return void (await ctx.reply(await whyNotSent(replied)))
       }
       const open = await myOpenChats(db, me.id)
       return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
@@ -381,8 +415,17 @@ export function createBot({
         return void (await ctx.answerCallbackQuery())
       }
 
+      case 'finish': {
+        if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
+        const finished = await finishAsOperator(conversation.id, ctx.from)
+        if (!finished) return void (await alert(ctx, texts.notYours))
+        await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
+        await ctx.answerCallbackQuery()
+        await ctx.reply(texts.finishedDm(conversation.number))
+        return
+      }
+
       case 'check': // Check chat: task 9
-      case 'finish': // Finish conversation: task 8
         return void (await ctx.answerCallbackQuery({ text: texts.comingSoon, show_alert: true }))
 
       default:

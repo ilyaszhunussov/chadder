@@ -4,7 +4,6 @@ import type { PgBoss } from 'pg-boss'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { createBot, webhookSecret } from '../src/bot/bot.js'
-import { syncCard } from '../src/bot/card-sync.js'
 import { relayVisitorMessage } from '../src/bot/relay.js'
 import { startWorkers } from '../src/bot/workers.js'
 import type { Db } from '../src/db/client.js'
@@ -12,7 +11,7 @@ import { messages, operators, workspaces } from '../src/db/schema.js'
 import { outbox, startQueue, type Outbox } from '../src/queue.js'
 import type { Workspace } from '../src/workspace.js'
 import { BOT_INFO, BOT_TOKEN, deliver, FakeTelegram, type TgUser } from './fake-telegram.js'
-import { identityToken, testConfig, testDb } from './helpers.js'
+import { identityToken, inlineOutbox, testConfig, testDb } from './helpers.js'
 
 const GROUP = -100_700
 const anna: TgUser = { id: 21, first_name: 'Anna', last_name: 'M.', username: 'anna' }
@@ -27,11 +26,7 @@ let secret: string
 let bot: ReturnType<typeof createBot>['bot']
 let seq = 0
 
-// Telegram work runs inline instead of through the queue, so tests are deterministic.
-const inlineOutbox: Outbox = {
-  card: async (id) => void (await syncCard({ db, api: bot.api, config }, id)),
-  relay: async (_conversationId, messageId) => void (await relayVisitorMessage(db, bot.api, messageId)),
-}
+const outboxNow = (): Outbox => inlineOutbox(db, () => bot.api, config)
 
 async function visitor(name = 'Jane Doe') {
   const session = await app.inject({
@@ -95,11 +90,11 @@ beforeAll(async () => {
     config,
     workspaceId: workspace.id,
     botInfo: BOT_INFO,
-    outbox: inlineOutbox,
+    outbox: outboxNow(),
   }))
   tg.attach(bot)
   secret = webhookSecret(BOT_TOKEN, workspace.sessionSecret)
-  app = await buildApp({ db, config, workspace, telegram: { bot, webhookSecret: secret }, outbox: inlineOutbox })
+  app = await buildApp({ db, config, workspace, telegram: { bot, webhookSecret: secret }, outbox: outboxNow() })
   tg.members.set(anna.id, 'member').set(ilyas.id, 'creator')
   for (const user of [anna, ilyas]) await deliver(app, secret, tg.privateMessage(user, '/start'))
 })

@@ -9,7 +9,12 @@ const FAST = { pollingIntervalSeconds: 0.5, batchSize: 1 }
 export async function startWorkers(boss: PgBoss, deps: CardSyncDeps): Promise<void> {
   // A thrown error marks the job failed and pg-boss retries it with backoff.
   await boss.work<CardSyncJob>(CARD_SYNC, FAST, async ([job]) => syncCard(deps, job!.data.conversationId))
-  await boss.work<DmRelayJob>(DM_RELAY, FAST, async ([job]) =>
-    relayVisitorMessage(deps.db, deps.api, job!.data.messageId),
-  )
+  await boss.work<DmRelayJob>(DM_RELAY, FAST, async ([job]) => {
+    const data = job!.data
+    if ('notice' in data) {
+      await deps.api.sendMessage(data.notice.chatId, data.notice.text)
+      return 'sent'
+    }
+    return relayVisitorMessage(deps.db, deps.api, data.messageId)
+  })
 }

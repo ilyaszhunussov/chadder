@@ -6,14 +6,12 @@ import { InputFile, type Api } from 'grammy'
 import { filesOf } from '../attachments.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors } from '../db/schema.js'
+import { visitorFirstName } from '../identity/visitor-name.js'
 import { escapeHtml } from './card.js'
 
 export type RelayResult = 'sent' | 'already_sent' | 'skipped'
 
-export function visitorFirstName(attributes: Record<string, unknown>): string {
-  const name = typeof attributes.name === 'string' ? attributes.name.trim() : ''
-  return name.split(/\s+/)[0] || 'Visitor'
-}
+export { visitorFirstName } from '../identity/visitor-name.js'
 
 export async function relayVisitorMessage(db: Db, api: Api, messageId: string): Promise<RelayResult> {
   const [row] = await db

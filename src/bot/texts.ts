@@ -51,6 +51,10 @@ export const texts = {
   notYourChatToReply: (n: number) => `Chat #${n} is not yours any more, so this message was not sent.`,
   pickChat: 'Choose the chat your messages go to:',
   switched: (n: number, visitor: string) => `Now replying to chat #${n} · ${visitor}.`,
+  // Finishing (FR-17)
+  finishedDm: (n: number) => `✅ Chat #${n} finished.`,
+  chatAlreadyFinished: (n: number) => `Chat #${n} is already finished, so this message was not sent.`,
+  finishWhich: 'You have several open chats. Use /finish <number>, or the Finish button under the chat.',
   unsupportedMedia: 'I can pass on text, photos and files. Please send it as one of those.',
   fileTooLarge: 'Files can be up to 20 MB. Please send a smaller file.',
   fileFailed: 'I could not get this file from Telegram. Please try sending it again.',

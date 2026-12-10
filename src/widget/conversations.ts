@@ -53,6 +53,22 @@ async function findOpen(db: Db | Tx, visitorId: string): Promise<Conversation | 
   return open
 }
 
+/** The open conversation with what is needed to notify its assignee. */
+export async function findOpenConversation(db: Db, visitorId: string) {
+  const [row] = await db
+    .select({
+      conversation: conversations,
+      assigneeTgUserId: operators.tgUserId,
+      visitorAttributes: visitors.attributes,
+    })
+    .from(conversations)
+    .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
+    .leftJoin(operators, eq(conversations.assigneeId, operators.id))
+    .where(and(eq(conversations.visitorId, visitorId), ne(conversations.status, 'finished')))
+    .limit(1)
+  return row
+}
+
 export async function getOpenConversationView(db: Db, visitorId: string): Promise<ConversationView | null> {
   const open = await findOpen(db, visitorId)
   return open ? toView(db, open) : null

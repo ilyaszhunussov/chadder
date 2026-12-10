@@ -1,5 +1,6 @@
 // Posts or edits the conversation card so it matches the database (FR-9, FR-11, FR-12).
 // Runs as a queue job: Telegram errors throw, and the queue retries (FR-21).
+import { alias } from 'drizzle-orm/pg-core'
 import { and, asc, count, eq } from 'drizzle-orm'
 import { GrammyError, type Api } from 'grammy'
 import type { Config } from '../config.js'
@@ -8,6 +9,8 @@ import { conversations, messages, operators, visitors, workspaces } from '../db/
 import { resolveCardFields } from '../identity/card-fields.js'
 import { renderCard } from './card.js'
 import { operatorHandle } from './operators.js'
+
+const previous = alias(conversations, 'previous')
 
 export type SyncResult = 'posted' | 'edited' | 'unchanged' | 'skipped'
 
@@ -24,19 +27,19 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
       visitor: visitors,
       groupId: workspaces.tgGroupId,
       assignee: operators,
+      previousNumber: previous.number,
     })
     .from(conversations)
     .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
     .innerJoin(workspaces, eq(conversations.workspaceId, workspaces.id))
     .leftJoin(operators, eq(conversations.assigneeId, operators.id))
+    .leftJoin(previous, eq(conversations.previousConversationId, previous.id))
     .where(eq(conversations.id, conversationId))
   if (!row) return 'skipped'
-  const { conversation, visitor, groupId, assignee } = row
+  const { conversation, visitor, groupId, assignee, previousNumber } = row
 
   // No team group yet: the card is posted when the bot is set up (task 10 reposts open cards).
   if (groupId === null) return 'skipped'
-  // Finished cards are edited by task 8.
-  if (conversation.status === 'finished') return 'skipped'
 
   const visitorMessages = and(eq(messages.conversationId, conversationId), eq(messages.authorType, 'visitor'))
   const [first] = await db
@@ -58,6 +61,11 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
     firstMessage: first ? (first.text ?? '📎 File') : null,
     messageCount: total,
     assignee: assignee ? operatorHandle(assignee) : null,
+    finishedBy: conversation.finishedBy,
+    durationMinutes: conversation.finishedAt
+      ? (conversation.finishedAt.getTime() - conversation.createdAt.getTime()) / 60_000
+      : null,
+    previousNumber,
   })
   const options = { parse_mode: 'HTML' as const, reply_markup: card.reply_markup }
 

@@ -1,8 +1,12 @@
 import { SignJWT } from 'jose'
 import { inject } from 'vitest'
+import type { Api } from 'grammy'
 import { buildApp } from '../src/app.js'
+import { syncCard } from '../src/bot/card-sync.js'
+import { relayVisitorMessage } from '../src/bot/relay.js'
 import type { Config } from '../src/config.js'
 import { createDb, runMigrations, type Db } from '../src/db/client.js'
+import type { Outbox } from '../src/queue.js'
 import { ensureWorkspace, type Workspace } from '../src/workspace.js'
 
 export const IDENTITY_SECRET = 'test-identity-secret-at-least-32-chars'
@@ -56,4 +60,13 @@ export function identityToken(claims: Record<string, unknown> & { sub: string },
     .setIssuedAt()
     .setExpirationTime('5m')
     .sign(new TextEncoder().encode(secret))
+}
+
+/** Runs Telegram work right away instead of through the queue, so tests are deterministic. */
+export function inlineOutbox(db: Db, api: () => Api, config: Config): Outbox {
+  return {
+    card: async (id) => void (await syncCard({ db, api: api(), config }, id)),
+    relay: async (_conversationId, messageId) => void (await relayVisitorMessage(db, api(), messageId)),
+    notify: async (_conversationId, chatId, text) => void (await api().sendMessage(chatId, text)),
+  }
 }
