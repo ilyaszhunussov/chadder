@@ -69,7 +69,10 @@ beforeAll(async () => {
     workspaceId: workspace.id,
     botInfo: BOT_INFO,
     // Cards are synced right away instead of through the queue.
-    cards: { enqueue: async (id) => void (await syncCard({ db, api: created.bot.api, config }, id)) },
+    outbox: {
+      card: async (id) => void (await syncCard({ db, api: created.bot.api, config }, id)),
+      relay: async () => undefined,
+    },
   })
   tg.attach(created.bot)
   botApi = () => created.bot.api

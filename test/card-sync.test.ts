@@ -4,11 +4,11 @@ import { Bot } from 'grammy'
 import type { PgBoss } from 'pg-boss'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
-import { startCardWorker } from '../src/bot/card-worker.js'
+import { startWorkers } from '../src/bot/workers.js'
 import { syncCard } from '../src/bot/card-sync.js'
 import type { Db } from '../src/db/client.js'
 import { conversations, workspaces } from '../src/db/schema.js'
-import { cardQueue, startQueue } from '../src/queue.js'
+import { outbox, startQueue } from '../src/queue.js'
 import type { Workspace } from '../src/workspace.js'
 import { BOT_INFO, BOT_TOKEN, FakeTelegram } from './fake-telegram.js'
 import { identityToken, testConfig, testDb } from './helpers.js'
@@ -158,8 +158,8 @@ describe('through the send queue (pg-boss)', () => {
   beforeAll(async () => {
     const { databaseUrl } = testConfig().env
     boss = await startQueue(databaseUrl, { retryLimit: 5, retryDelay: 1, retryBackoff: false })
-    await startCardWorker(boss, { db, api: bot.api, config })
-    queuedApp = await buildApp({ db, config, workspace, cards: cardQueue(boss) })
+    await startWorkers(boss, { db, api: bot.api, config })
+    queuedApp = await buildApp({ db, config, workspace, outbox: outbox(boss) })
   })
 
   afterAll(async () => {

@@ -131,7 +131,7 @@ describe('FR-24: only team chat members can use the bot', () => {
 
   it('other private messages from a member get a hint, not an error', async () => {
     await send(tg.privateMessage(owner, 'hello?'))
-    expect(tg.sent(owner.id)[0]).toMatch(/Nothing to reply to yet/)
+    expect(tg.sent(owner.id)[0]).toMatch(/You have no open chats/)
   })
 })
 

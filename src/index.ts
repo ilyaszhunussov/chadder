@@ -2,8 +2,8 @@ import { buildApp } from './app.js'
 import { ALLOWED_UPDATES, createBot, WEBHOOK_PATH, webhookSecret } from './bot/bot.js'
 import { ConfigError, loadConfig, type Config } from './config.js'
 import { createDb, runMigrations } from './db/client.js'
-import { startCardWorker } from './bot/card-worker.js'
-import { cardQueue, startQueue, type CardQueue } from './queue.js'
+import { startWorkers } from './bot/workers.js'
+import { outbox as createOutbox, startQueue, type Outbox } from './queue.js'
 import { ensureWorkspace } from './workspace.js'
 
 let config: Config
@@ -24,11 +24,11 @@ await runMigrations(db)
 const { workspace, created } = await ensureWorkspace(db)
 
 let telegram: { bot: ReturnType<typeof createBot>['bot']; webhookSecret: string } | undefined
-let cards: CardQueue | undefined
+let outbox: Outbox | undefined
 let stopQueue: (() => Promise<void>) | undefined
 if (config.env.telegramBotToken) {
   const boss = await startQueue(config.env.databaseUrl)
-  cards = cardQueue(boss)
+  outbox = createOutbox(boss)
   stopQueue = () => boss.stop({ graceful: true })
 
   const { bot } = createBot({
@@ -37,14 +37,14 @@ if (config.env.telegramBotToken) {
     db,
     config,
     workspaceId: workspace.id,
-    cards,
+    outbox,
   })
   await bot.init()
   telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret) }
-  await startCardWorker(boss, { db, api: bot.api, config })
+  await startWorkers(boss, { db, api: bot.api, config })
 }
 
-const app = await buildApp({ db, config, workspace, telegram, cards, logger: true })
+const app = await buildApp({ db, config, workspace, telegram, outbox, logger: true })
 // The siteKey is public (it goes into the website's HTML), so logging it is safe.
 app.log.info({ siteKey: workspace.publicKey, created }, 'workspace ready')
 

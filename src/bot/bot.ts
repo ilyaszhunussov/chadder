@@ -6,7 +6,7 @@ import { eq } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { operators, workspaces } from '../db/schema.js'
-import type { CardQueue } from '../queue.js'
+import type { Outbox } from '../queue.js'
 import {
   activeOperators,
   assignConversation,
@@ -17,6 +17,13 @@ import {
 } from './assignment.js'
 import { MembershipChecker } from './membership.js'
 import { operatorHandle } from './operators.js'
+import {
+  addOperatorMessage,
+  conversationNumberIn,
+  myOpenChats,
+  resolveTarget,
+  setActiveChat,
+} from './operator-messages.js'
 import { takenMessage } from './taken-message.js'
 import { texts } from './texts.js'
 
@@ -29,8 +36,8 @@ export interface CreateBotOptions {
   db: Db
   config: Config
   workspaceId: string
-  /** Updates conversation cards in the team group. */
-  cards?: CardQueue
+  /** Sends cards and relayed messages to Telegram. */
+  outbox?: Outbox
   /** Skips the getMe call; used by tests. */
   botInfo?: NonNullable<NonNullable<ConstructorParameters<typeof Bot>[1]>['botInfo']>
 }
@@ -51,7 +58,7 @@ export function createBot({
   db,
   config,
   workspaceId,
-  cards,
+  outbox,
   botInfo,
 }: CreateBotOptions): ChadderBot {
   const bot = new Bot(token, botInfo ? { botInfo } : {})
@@ -118,11 +125,60 @@ export function createBot({
   })
 
   privateChat.command('start', (ctx) => ctx.reply(texts.welcome(ctx.from.first_name)))
-  privateChat.on('message', (ctx) => ctx.reply(texts.nothingToReply))
+
+  // FR-15: /switch picks the conversation plain messages go to; "/switch 142" picks directly.
+  privateChat.command('switch', async (ctx) => {
+    const me = (await findOperator(db, workspaceId, ctx.from.id))!
+    const chats = await myOpenChats(db, me.id)
+    if (chats.length === 0) return void (await ctx.reply(texts.noOpenChats))
+
+    const wanted = Number(ctx.match.trim().replace(/^#/, ''))
+    if (ctx.match.trim() && Number.isInteger(wanted)) {
+      const chat = chats.find((c) => c.number === wanted)
+      if (!chat) return void (await ctx.reply(texts.notYours))
+      await setActiveChat(db, me.id, chat.id)
+      return void (await ctx.reply(texts.switched(chat.number, chat.visitorName)))
+    }
+
+    await ctx.reply(texts.pickChat, {
+      reply_markup: {
+        inline_keyboard: chats.map((c) => [
+          {
+            text: `${c.id === me.activeConversationId ? '✓ ' : ''}#${c.number} · ${c.visitorName}`,
+            callback_data: `switch:${c.number}`,
+          },
+        ]),
+      },
+    })
+  })
+
+  // FR-15: what an operator writes goes to the visitor of the chosen conversation.
+  privateChat.on('message:text', async (ctx) => {
+    if (ctx.message.text.startsWith('/')) return void (await ctx.reply(texts.nothingToReply))
+    const me = (await findOperator(db, workspaceId, ctx.from.id))!
+    const replied = conversationNumberIn(ctx.message.reply_to_message?.text)
+    const target = await resolveTarget(db, me, replied)
+    if (!target.ok) {
+      if (target.reason === 'not_yours' && replied !== undefined) {
+        return void (await ctx.reply(texts.notYourChatToReply(replied)))
+      }
+      const open = await myOpenChats(db, me.id)
+      return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
+    }
+    await addOperatorMessage(db, {
+      conversationId: target.chat.id,
+      operatorId: me.id,
+      text: ctx.message.text,
+      tgMessageId: ctx.message.message_id,
+    })
+  })
+
+  // Photos and files: second part of task 7 (FR-16).
+  privateChat.on('message', (ctx) => ctx.reply(texts.attachmentsLater))
 
   // --- Button presses: members only (FR-24) --------------------------------------
 
-  const refreshCard = (conversationId: string) => cards?.enqueue(conversationId)
+  const refreshCard = (conversationId: string) => outbox?.card(conversationId)
   const handleOf = (from: { username?: string; first_name: string }) =>
     from.username ? `@${from.username}` : from.first_name
   const alert = (ctx: Context, text: string) =>
@@ -249,6 +305,15 @@ export function createBot({
         await ctx.answerCallbackQuery({ text: texts.releasedToast })
         await ctx.reply(texts.released(conversation.number))
         return
+      }
+
+      case 'switch': {
+        const me = await findOperator(db, workspaceId, ctx.from.id)
+        const chat = me ? (await myOpenChats(db, me.id)).find((c) => c.id === conversation.id) : undefined
+        if (!me || !chat) return void (await alert(ctx, texts.notYours))
+        await setActiveChat(db, me.id, chat.id)
+        await tryTo(() => ctx.editMessageText(texts.switched(chat.number, chat.visitorName)))
+        return void (await ctx.answerCallbackQuery())
       }
 
       case 'check': // Check chat: task 9

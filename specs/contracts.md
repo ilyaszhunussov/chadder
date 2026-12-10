@@ -77,6 +77,7 @@ type Message = {
 | `finish:<id>` | Finish conversation |
 | `release:<id>` | Release |
 | `unwatch:<id>` | Stop watching |
+| `switch:<id>` | Pick the conversation plain messages go to (from the /switch list) |
 | `history:<today\|7d\|30d\|all>:<page>` | History period and page |
 | `history_open:<id>` | Open a transcript from History |
 
@@ -88,6 +89,9 @@ Bot commands:
 | --- | --- | --- |
 | `/setup <code>` | Team group | Binds the group to this instance when `<code>` equals `SETUP_CODE`; replies with the siteKey and deletes the message with the code. Another group cannot take over a bound instance |
 | `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24) |
+| `/switch [n]` | Private chat | Without a number: lists the operator's open chats as buttons. With a number: makes chat #n the active one (FR-15) |
+
+Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`. An operator's text goes to the chat named in the message they reply to (`#142`), otherwise to their active chat; with exactly one open chat it goes there.
 
 ## Website → Chadder (identity token)
 

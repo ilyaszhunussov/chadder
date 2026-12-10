@@ -43,4 +43,13 @@ export const texts = {
   releasedToast: 'Released',
   messagesSoFar: 'Messages so far:',
   comingSoon: 'This button starts working in a later version.',
+
+  // Messaging in the private chat (FR-15)
+  noActiveChat:
+    'You have several open chats. Reply to a message from the chat you mean, or pick one with /switch.',
+  noOpenChats: 'You have no open chats. Take one in the team group.',
+  notYourChatToReply: (n: number) => `Chat #${n} is not yours any more, so this message was not sent.`,
+  pickChat: 'Choose the chat your messages go to:',
+  switched: (n: number, visitor: string) => `Now replying to chat #${n} · ${visitor}.`,
+  attachmentsLater: 'Photos and files start working in the next version. Please send text for now.',
 } as const
