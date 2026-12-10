@@ -129,6 +129,7 @@ describe('session gives the widget what it needs to draw itself (FR-28)', () => 
       greeting: 'Hi! How can we help?',
       defaultLocale: 'en',
       privacyPolicyUrl: 'https://acme.example/privacy',
+      anonymousForm: [],
     })
   })
 })

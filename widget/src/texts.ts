@@ -19,6 +19,9 @@ export const en = {
   tooFast: "You're sending messages too fast. Please wait a moment.",
   tooLarge: 'Files can be up to 20 MB.',
   failed: 'Could not send. Please try again.',
+  formIntro: 'Before we start, tell us how to reach you.',
+  startChat: 'Start chat',
+  formInvalid: 'Please check the fields marked above.',
 }
 
 export type Texts = typeof en

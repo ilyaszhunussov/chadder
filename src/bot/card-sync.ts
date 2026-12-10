@@ -6,7 +6,7 @@ import { GrammyError, type Api } from 'grammy'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
-import { resolveCardFields } from '../identity/card-fields.js'
+import { cardFieldsFor, resolveCardFields } from '../identity/card-fields.js'
 import { renderCard } from './card.js'
 import { operatorHandle } from './operators.js'
 
@@ -57,7 +57,7 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
   const card = renderCard({
     number: conversation.number,
     status: conversation.status,
-    fields: resolveCardFields(visitor.attributes, config.card.fields),
+    fields: resolveCardFields(visitor.attributes, cardFieldsFor(config)),
     pageUrl: conversation.pageUrl,
     // A first message with only files shows as "📎 File" on the card.
     firstMessage: first ? (first.text ?? '📎 File') : null,

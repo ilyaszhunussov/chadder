@@ -13,6 +13,26 @@ export class ApiError extends Error {
 export interface Session {
   widget: WidgetSettings
   conversation: Conversation | null
+  /** Anonymous mode: the form must be filled in before the first message (FR-29). */
+  formNeeded: boolean
+}
+
+/** localStorage can be blocked (private mode, some embeds); then the visitor is new on each visit. */
+const storage = {
+  get(key: string): string | undefined {
+    try {
+      return localStorage.getItem(key) ?? undefined
+    } catch {
+      return undefined
+    }
+  },
+  set(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value)
+    } catch {
+      // ignore
+    }
+  },
 }
 
 export class ChadderClient {
@@ -27,17 +47,28 @@ export class ChadderClient {
     private baseUrl: string,
   ) {}
 
-  /** POST /api/widget/session with a fresh identity token. */
-  async start(): Promise<Session> {
-    const identityToken = await this.options.getIdentityToken()
-    const res = await this.request<{ visitorToken: string; widget: WidgetSettings; conversation: Conversation | null }>(
+  /**
+   * POST /api/widget/session. With a login: a fresh identity token. Without one (anonymous
+   * mode): the id this browser got before, kept in localStorage (FR-3), and the form if given.
+   */
+  async start(form?: Record<string, string>): Promise<Session> {
+    const identityToken = this.options.getIdentityToken ? await this.options.getIdentityToken() : undefined
+    const idKey = `chadder:${this.options.siteKey}:anonymousId`
+    const res = await this.request<{
+      visitorToken: string
+      anonymousId?: string
+      formNeeded: boolean
+      widget: WidgetSettings
+      conversation: Conversation | null
+    }>(
       'POST',
       '/api/widget/session',
-      { siteKey: this.options.siteKey, pageUrl: location.href, identityToken },
+      { siteKey: this.options.siteKey, pageUrl: location.href, identityToken, anonymousId: storage.get(idKey), form },
       false,
     )
     this.visitorToken = res.visitorToken
-    return { widget: res.widget, conversation: res.conversation }
+    if (res.anonymousId) storage.set(idKey, res.anonymousId)
+    return { widget: res.widget, conversation: res.conversation, formNeeded: res.formNeeded }
   }
 
   async current(): Promise<Conversation | null> {

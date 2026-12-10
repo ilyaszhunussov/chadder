@@ -6,7 +6,7 @@ import { attachmentsOf } from '../attachments.js'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors } from '../db/schema.js'
-import { resolveCardFields } from '../identity/card-fields.js'
+import { cardFieldsFor, resolveCardFields } from '../identity/card-fields.js'
 import { escapeHtml } from './card.js'
 
 const TELEGRAM_LIMIT = 4096
@@ -45,7 +45,7 @@ export async function takenMessage(
 
   const visitorName = (visitor.attributes.name as string | undefined)?.split(/\s+/)[0] ?? 'Visitor'
   const head = [escapeHtml(intro), '']
-  for (const field of resolveCardFields(visitor.attributes, config.card.fields)) {
+  for (const field of resolveCardFields(visitor.attributes, cardFieldsFor(config))) {
     head.push(`${escapeHtml(field.label)}: ${escapeHtml(field.value)}`)
   }
   head.push('', `<b>${escapeHtml('Messages so far:')}</b>`)

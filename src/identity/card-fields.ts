@@ -27,6 +27,16 @@ function display(value: unknown): string | undefined {
   return undefined
 }
 
+/** FR-6: token claims from card.fields, or in anonymous mode the form fields. */
+export function cardFieldsFor(config: {
+  identity: { mode: 'token' | 'anonymous'; anonymousForm: { key: string; label: string }[] }
+  card: { fields: CardFieldConfig[] }
+}): CardFieldConfig[] {
+  return config.identity.mode === 'anonymous'
+    ? config.identity.anonymousForm.map((f) => ({ claim: f.key, label: f.label }))
+    : config.card.fields
+}
+
 export function resolveCardFields(
   attributes: Record<string, unknown>,
   fields: readonly CardFieldConfig[],

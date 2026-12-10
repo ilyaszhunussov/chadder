@@ -26,11 +26,10 @@ const fileSchema = z.object({
       )
       .default([]),
   }),
-  card: z.object({
-    fields: z
-      .array(z.object({ claim: z.string().min(1), label: z.string().min(1) }))
-      .min(1, 'list at least one field to show on the card'),
-  }),
+  // In anonymous mode the card shows the form fields instead (FR-6), so this may stay empty.
+  card: z
+    .object({ fields: z.array(z.object({ claim: z.string().min(1), label: z.string().min(1) })).default([]) })
+    .default({ fields: [] }),
   widget: z.object({
     defaultLocale: z.enum(LOCALES).default('en'),
     position: z.enum(['right', 'left']).default('right'),
@@ -160,6 +159,9 @@ export function loadConfig({
 
 function checkCrossRules(file: FileConfig, env: EnvConfig): string[] {
   const issues: string[] = []
+  if (file.identity.mode === 'token' && file.card.fields.length === 0) {
+    issues.push('card.fields: list at least one field to show on the card')
+  }
   if (file.identity.mode === 'token') {
     const secret = env.CHADDER_IDENTITY_SECRET
     if (!secret) {

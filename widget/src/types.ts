@@ -31,6 +31,14 @@ export interface WidgetSettings {
   greeting: string
   defaultLocale: string
   privacyPolicyUrl: string | null
+  /** Anonymous mode: fields to ask before the first message (FR-29); empty means no form. */
+  anonymousForm: FormField[]
+}
+
+export interface FormField {
+  key: string
+  label: string
+  required: boolean
 }
 
 export type LiveEvent =
@@ -41,8 +49,8 @@ export type LiveEvent =
 export interface InitOptions {
   /** The siteKey Chadder printed on first start (pk_…). */
   siteKey: string
-  /** Returns a fresh identity token from the website's backend (FR-1). */
-  getIdentityToken: () => string | Promise<string>
+  /** Returns a fresh identity token from the website's backend (FR-1). Not needed in anonymous mode. */
+  getIdentityToken?: () => string | Promise<string>
   /** Where Chadder runs; defaults to the origin the widget script was loaded from. */
   baseUrl?: string
 }

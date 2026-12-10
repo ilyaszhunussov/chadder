@@ -48,6 +48,12 @@ describe('test website (task 12)', () => {
     expect(verified).toEqual({ ok: true, claims: { ...USERS.lea } })
   })
 
+  it('/anonymous embeds the widget without an identity token', async () => {
+    const html = await (await fetch(`${base}/anonymous`)).text()
+    expect(html).toContain('Chadder.init({ siteKey: "pk_test" })')
+    expect(html).not.toContain('getIdentityToken')
+  })
+
   it('the hand-made HS256 signature is rejected with another secret', async () => {
     const token = signIdentityToken(USERS.jane, 'another-secret-that-is-at-least-32-chars')
     expect(await verifyIdentityToken(token, IDENTITY_SECRET)).toEqual({ ok: false, reason: 'invalid_signature' })

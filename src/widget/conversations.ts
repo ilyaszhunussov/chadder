@@ -29,6 +29,20 @@ export interface MessageView {
   createdAt: string
 }
 
+/** Finds or creates a visitor without touching their stored attributes. */
+export async function ensureVisitor(
+  db: Db,
+  workspaceId: string,
+  externalId: string,
+): Promise<{ id: string; attributes: Record<string, unknown> }> {
+  await db.insert(visitors).values({ workspaceId, externalId, attributes: {} }).onConflictDoNothing()
+  const [row] = await db
+    .select({ id: visitors.id, attributes: visitors.attributes })
+    .from(visitors)
+    .where(and(eq(visitors.workspaceId, workspaceId), eq(visitors.externalId, externalId)))
+  return row!
+}
+
 export async function upsertVisitor(
   db: Db,
   workspaceId: string,

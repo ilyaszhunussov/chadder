@@ -227,7 +227,7 @@ How the visitor is identified is described in "Visitor identification"; what the
 
 - **FR-6.** Card fields are set in `card.fields`: token claim, label and order. In anonymous mode the card shows the form fields.
 - **FR-7.** If the token lacks a claim listed in `card.fields`, that line is not shown on the card. On an invalid or expired token the widget requests a new one via `getIdentityToken`. If that one also fails verification, no conversation is created and an error without personal data is logged.
-- **FR-29.** In anonymous mode, before the first message the widget shows the form from `identity.anonymousForm`. Required fields are validated; an empty field list means no form.
+- **FR-29.** In anonymous mode, before the first message the widget shows the form from `identity.anonymousForm`. Required fields are validated, by the widget and by Chadder, which refuses messages until they are given; values are trimmed to 200 characters, fields whose key contains "email" must be an email address. An empty field list means no form. The browser is remembered by a random `anonymousId` that Chadder issues and the widget keeps in localStorage, so the conversation survives reloads and the 24-hour session; a cleared browser starts as a new visitor. `card.fields` is not used in this mode: the card shows the form fields (FR-6).
 
 ### Notifications and the card
 

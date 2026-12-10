@@ -21,8 +21,10 @@ import type { Db } from '../db/client.js'
 import { verifyIdentityToken } from '../identity/token.js'
 import type { Outbox } from '../queue.js'
 import type { Workspace } from '../workspace.js'
+import { anonymousIdFrom, externalIdOf, formNeeded, validateForm } from './anonymous.js'
 import {
   addVisitorMessage,
+  ensureVisitor,
   findOpenConversation,
   getOpenConversationView,
   upsertVisitor,
@@ -53,6 +55,9 @@ const sessionBody = z.object({
   siteKey: z.string().min(1),
   pageUrl: z.url().max(2000).optional(),
   identityToken: z.string().min(1).optional(),
+  // Anonymous mode (FR-3, FR-29)
+  anonymousId: z.string().max(100).optional(),
+  form: z.record(z.string(), z.unknown()).optional(),
 })
 
 const messageBody = z
@@ -79,6 +84,8 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     greeting: config.widget.greeting,
     defaultLocale: config.widget.defaultLocale,
     privacyPolicyUrl: config.widget.privacyPolicyUrl ?? null,
+    // FR-29: what to ask before the first message in anonymous mode (empty: no form).
+    anonymousForm: config.identity.mode === 'anonymous' ? config.identity.anonymousForm : [],
   }
 
   async function authenticate(request: FastifyRequest, reply: FastifyReply): Promise<VisitorSession | null> {
@@ -98,9 +105,28 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     if (body.data.siteKey !== workspace.publicKey) {
       return sendError(reply, 404, 'unknown_site', 'Unknown siteKey')
     }
-    if (config.identity.mode !== 'token') {
-      // Anonymous mode is work plan task 14.
-      return sendError(reply, 501, 'anonymous_mode_unavailable', 'Anonymous mode is not available yet')
+    if (config.identity.mode === 'anonymous') {
+      const anonymousId = anonymousIdFrom(body.data.anonymousId)
+      const externalId = externalIdOf(anonymousId)
+      let visitor: { id: string; attributes: Record<string, unknown> }
+      if (body.data.form) {
+        const form = validateForm(config, body.data.form)
+        if (!form.ok) return sendError(reply, 400, 'invalid_form', form.problems.join('; '))
+        visitor = { id: await upsertVisitor(db, workspace.id, externalId, form.attributes), attributes: form.attributes }
+      } else {
+        visitor = await ensureVisitor(db, workspace.id, externalId)
+      }
+      const visitorToken = await issueVisitorToken(
+        { visitorId: visitor.id, workspaceId: workspace.id, pageUrl: body.data.pageUrl },
+        workspace.sessionSecret,
+      )
+      return {
+        visitorToken,
+        anonymousId,
+        formNeeded: formNeeded(config, visitor.attributes),
+        widget: widgetSettings,
+        conversation: await getOpenConversationView(db, visitor.id),
+      }
     }
     if (!body.data.identityToken) {
       return sendError(reply, 401, 'invalid_identity_token', 'identityToken is required')
@@ -119,7 +145,12 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       { visitorId, workspaceId: workspace.id, pageUrl: body.data.pageUrl },
       workspace.sessionSecret,
     )
-    return { visitorToken, widget: widgetSettings, conversation: await getOpenConversationView(db, visitorId) }
+    return {
+      visitorToken,
+      formNeeded: false,
+      widget: widgetSettings,
+      conversation: await getOpenConversationView(db, visitorId),
+    }
   })
 
   app.get('/api/widget/conversation', async (request, reply) => {
@@ -132,6 +163,9 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     const session = await authenticate(request, reply)
     if (!session) return reply
     if (!limits.messages.hit(session.visitorId)) return tooMany(reply)
+    if (formNeeded(config, await visitorAttributes(db, session.visitorId))) {
+      return sendError(reply, 400, 'form_required', 'Fill in the form before the first message')
+    }
     const body = messageBody.safeParse(request.body)
     if (!body.success) {
       return sendError(

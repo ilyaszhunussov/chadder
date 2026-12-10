@@ -16,7 +16,7 @@ The `visitorToken` is a JWT that Chadder signs with its own session secret (not 
 
 | Method and path | Input | Result |
 | --- | --- | --- |
-| `POST /api/widget/session` | siteKey, pageUrl and identityToken (or anonymous form fields) | visitorToken (24 h) and the open conversation with its messages, if any |
+| `POST /api/widget/session` | siteKey, pageUrl and identityToken; in anonymous mode instead `anonymousId` (if this browser has one) and `form` (when submitting the form) | visitorToken (24 h), the widget settings, `formNeeded` and the open conversation with its messages, if any; in anonymous mode also `anonymousId` to keep in localStorage |
 | `GET /api/widget/conversation` | visitorToken | Current conversation and its messages (for reconnecting) |
 | `POST /api/widget/messages` | text (up to 4000 characters) and/or attachmentIds (up to 10 own, unused uploads) | `201` with message and conversation. If there is no open conversation, a new one is created |
 | `POST /api/widget/attachments` | One file up to 20 MB as `multipart/form-data` | `201` with `{ attachmentId, filename, mimeType, size }`; send it with `POST /messages` |
@@ -52,7 +52,7 @@ type Attachment = {
 }
 ```
 
-`POST /session` returns `{ visitorToken, widget: WidgetSettings, conversation: Conversation | null }`, where `WidgetSettings` is `{ color, position, greeting, defaultLocale, privacyPolicyUrl }` from the config; `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
+`POST /session` returns `{ visitorToken, anonymousId?, formNeeded, widget: WidgetSettings, conversation: Conversation | null }`, where `WidgetSettings` is `{ color, position, greeting, defaultLocale, privacyPolicyUrl, anonymousForm }` from the config (`anonymousForm` is `[]` in token mode); `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
 
 When a conversation ends, Chadder adds a `system` message with the closing text from "Card and bot messages" in the spec. It is stored in English; the widget translates it in task 15 (FR-26).
 
@@ -62,6 +62,8 @@ When a conversation ends, Chadder adds a `system` message with the closing text 
 | --- | --- | --- |
 | 400 | `invalid_request`, `invalid_message` | Body does not match the contract |
 | 400 | `invalid_attachment` | An attachmentId is unknown, someone else's or already sent |
+| 400 | `invalid_form` | Anonymous mode: a required form field is empty, or an email field is not an email |
+| 400 | `form_required` | Anonymous mode: a message before the required form fields were given |
 | 401 | `invalid_identity_token` | Identity token missing or rejected (FR-7) |
 | 401 | `invalid_visitor_token` | visitorToken missing, invalid or expired |
 | 403 | `origin_not_allowed` | Request from an origin not in `widget.allowedOrigins` |

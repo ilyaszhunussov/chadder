@@ -38,6 +38,14 @@ export const styles = `
 .send:disabled { opacity: .5; cursor: default; }
 .chip { font-size: 12px; background: #f3f4f6; border-radius: 6px; padding: 2px 6px; margin: 0 12px 6px; align-self: flex-start; }
 .error { font-size: 12px; color: #b91c1c; padding: 0 12px 6px; }
+.contact { display: flex; flex-direction: column; gap: 10px; flex: 1; }
+.contact p { margin: 0; color: #374151; }
+.contact label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #4b5563; }
+.contact input { font: inherit; font-size: 14px; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; color: #111827; }
+.contact input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: transparent; }
+.contact .send { align-self: flex-end; }
+.contact .error { padding: 0; }
+[hidden] { display: none !important; }
 .footer { text-align: center; font-size: 11px; padding: 0 0 8px; }
 .footer a { color: #9ca3af; }
 .confirm { margin: auto 0; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; }

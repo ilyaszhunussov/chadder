@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { conversations, visitors } from '../src/db/schema.js'
 import type { Db } from '../src/db/client.js'
 import type { Workspace } from '../src/workspace.js'
-import { identityToken, SITE_ORIGIN, testApp, testConfig, testDb } from './helpers.js'
+import { identityToken, SITE_ORIGIN, testApp, testDb } from './helpers.js'
 
 let app: FastifyInstance
 let db: Db
@@ -81,16 +81,6 @@ describe('POST /api/widget/session', () => {
     expect(res.json().error.code).toBe('unknown_site')
   })
 
-  it('says anonymous mode is not available yet (work plan task 14)', async () => {
-    const { app: anonApp } = await testApp(testConfig({ mode: 'anonymous' }))
-    const res = await anonApp.inject({
-      method: 'POST',
-      url: '/api/widget/session',
-      payload: { siteKey: workspace.publicKey },
-    })
-    expect(res.statusCode).toBe(501)
-    await anonApp.close()
-  })
 })
 
 describe('SC-1: new conversation', () => {

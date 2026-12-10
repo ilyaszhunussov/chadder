@@ -17,8 +17,8 @@ let started = false
 
 function init(options: InitOptions): void {
   if (started) return
-  if (!options?.siteKey || typeof options.getIdentityToken !== 'function') {
-    console.error('Chadder.init needs { siteKey, getIdentityToken }')
+  if (!options?.siteKey) {
+    console.error('Chadder.init needs { siteKey } (and getIdentityToken on websites with a login)')
     return
   }
   started = true

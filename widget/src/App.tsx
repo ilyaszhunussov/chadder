@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { ApiError, type ChadderClient } from './api.js'
 import { applyEvent, afterSend, canEnd, emptyChat, fromConversation, statusLine, type ChatState } from './state.js'
 import { en as t } from './texts.js'
-import type { Attachment, Message, WidgetSettings } from './types.js'
+import type { Attachment, FormField, Message, WidgetSettings } from './types.js'
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
 
@@ -16,6 +16,7 @@ export function App({ client }: { client: ChadderClient }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [confirmEnd, setConfirmEnd] = useState(false)
+  const [formNeeded, setFormNeeded] = useState(false)
   const bodyRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -23,9 +24,10 @@ export function App({ client }: { client: ChadderClient }) {
     let cancelled = false
     client
       .start()
-      .then(({ widget, conversation }) => {
+      .then(({ widget, conversation, formNeeded }) => {
         if (cancelled) return
         setSettings(widget)
+        setFormNeeded(formNeeded)
         setChat(fromConversation(conversation))
         client.connect(
           (event) => setChat((s) => applyEvent(s, event)),
@@ -114,6 +116,14 @@ export function App({ client }: { client: ChadderClient }) {
                 </button>
               </div>
             </div>
+          ) : formNeeded ? (
+            <ContactForm
+              fields={settings.anonymousForm}
+              onSubmit={async (values) => {
+                const session = await client.start(values)
+                setFormNeeded(session.formNeeded)
+              }}
+            />
           ) : (
             <>
               <div class="spacer" />
@@ -127,7 +137,7 @@ export function App({ client }: { client: ChadderClient }) {
 
         {file && <div class="chip">📎 {file.name}</div>}
         {error && <div class="error">{error}</div>}
-        <div class="composer">
+        <div class="composer" hidden={formNeeded}>
           <textarea
             rows={1}
             placeholder={t.placeholder}
@@ -162,6 +172,52 @@ export function App({ client }: { client: ChadderClient }) {
         )}
       </div>
     </div>
+  )
+}
+
+/** FR-29: contact fields before the first message in anonymous mode. */
+function ContactForm({ fields, onSubmit }: { fields: FormField[]; onSubmit: (values: Record<string, string>) => Promise<void> }) {
+  const [values, setValues] = useState<Record<string, string>>({})
+  const [failed, setFailed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  return (
+    <form
+      class="contact"
+      onSubmit={async (e) => {
+        e.preventDefault()
+        setBusy(true)
+        setFailed(false)
+        try {
+          await onSubmit(values)
+        } catch {
+          setFailed(true)
+        } finally {
+          setBusy(false)
+        }
+      }}
+    >
+      <div class="spacer" />
+      <p>{t.formIntro}</p>
+      {fields.map((f) => (
+        <label key={f.key}>
+          <span>
+            {f.label}
+            {f.required && ' *'}
+          </span>
+          <input
+            type={(f.key.toLowerCase().includes('email') ? 'email' : 'text') as 'text'}
+            required={f.required}
+            maxLength={200}
+            value={values[f.key] ?? ''}
+            onInput={(e) => setValues({ ...values, [f.key]: (e.target as HTMLInputElement).value })}
+          />
+        </label>
+      ))}
+      {failed && <div class="error">{t.formInvalid}</div>}
+      <button class="send" type="submit" disabled={busy}>
+        {t.startChat}
+      </button>
+    </form>
   )
 }
 

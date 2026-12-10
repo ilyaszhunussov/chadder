@@ -109,6 +109,17 @@ ${widget}
 </body></html>`
 }
 
+function anonymousPage({ chadderUrl, siteKey }) {
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Globex — anonymous mode</title>
+<style>body { font: 16px/1.5 system-ui, sans-serif; max-width: 720px; margin: 40px auto; padding: 0 20px; color: #1f2937; }</style></head>
+<body><h1>Globex — a website without a login</h1>
+<p>For Chadder in anonymous mode (<code>identity.mode: anonymous</code>). The widget asks for the form fields, then remembers this browser.</p>
+${siteKey ? `<script src="${escape(chadderUrl)}/widget.js"></script>
+<script>Chadder.init({ siteKey: ${JSON.stringify(siteKey)} })</script>` : '<p>CHADDER_SITE_KEY is not set.</p>'}
+</body></html>`
+}
+
 export function createTestSite({ chadderUrl, siteKey, secret }) {
   return createServer((req, res) => {
     const userKey = userFromCookie(req)
@@ -119,6 +130,10 @@ export function createTestSite({ chadderUrl, siteKey, secret }) {
 
     if (req.method === 'GET' && req.url === '/') {
       return send(200, 'text/html; charset=utf-8', page({ userKey, chadderUrl, siteKey }))
+    }
+    // A page for anonymous mode (identity.mode: anonymous): no login, no identity token.
+    if (req.method === 'GET' && req.url === '/anonymous') {
+      return send(200, 'text/html; charset=utf-8', anonymousPage({ chadderUrl, siteKey }))
     }
     const login = req.method === 'POST' && /^\/login\/([a-z]+)$/.exec(req.url ?? '')
     if (login && USERS[login[1]]) {
