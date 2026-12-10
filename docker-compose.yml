@@ -28,7 +28,7 @@ services:
       # Development-only secret. Real deployments set their own in .env.
       CHADDER_IDENTITY_SECRET: dev-only-secret-change-me-0123456789
     volumes:
-      - ./chadder.config.dev.yaml:/app/chadder.config.yaml:ro
+      - ${CHADDER_DEV_CONFIG:-./chadder.config.dev.yaml}:/app/chadder.config.yaml:ro
     ports:
       - "3000:3000"
     depends_on:

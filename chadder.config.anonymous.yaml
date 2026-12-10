@@ -1,0 +1,21 @@
+# Config for trying anonymous mode locally (no login, contact form instead):
+#   CHADDER_DEV_CONFIG=./chadder.config.anonymous.yaml docker compose up --build
+# then open http://localhost:4000/anonymous. All values are fictional.
+
+identity:
+  mode: anonymous
+  anonymousForm:
+    - { key: name, label: Name, required: true }
+    - { key: email, label: Email, required: true }
+    - { key: company, label: Company, required: false }
+
+widget:
+  defaultLocale: en
+  position: right
+  color: "#2563eb"
+  greeting: "Hi! How can we help?"
+  privacyPolicyUrl: https://example.com/privacy
+  allowedOrigins: [http://localhost:4000, http://127.0.0.1:4000]
+
+storage:
+  files: postgres
