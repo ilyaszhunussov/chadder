@@ -113,6 +113,7 @@ describe('config loading', () => {
     const s3 = minimal + 'storage:\n  files: s3\n'
     const err = errorOf(() => loadConfig({ path: writeConfig(s3), env: baseEnv }))
     expect(err.issues.some((i) => i.startsWith('S3_BUCKET'))).toBe(true)
+    expect(err.issues).toContain('storage.files: s3 is not supported yet; use postgres')
   })
 
   it('needs at least one card field', () => {

@@ -28,6 +28,14 @@ export class FakeTelegram {
   members = new Map<number, MemberStatus>()
   /** Messages the bot has posted, by `${chatId}:${messageId}`. */
   messages = new Map<string, { text: string; reply_markup?: unknown }>()
+  /** Files operators "uploaded" to Telegram, by file_id. */
+  files = new Map<string, Buffer>()
+  /** Stands in for downloading https://api.telegram.org/file/bot<token>/<file_path>. */
+  download = async (filePath: string): Promise<Buffer> => {
+    const file = this.files.get(filePath.replace(/^files\//, ''))
+    if (!file) throw new Error('not found')
+    return file
+  }
   /** Make the next N calls of a method fail like a Telegram outage (HTTP 500). */
   failures = new Map<string, number>()
   private nextMessageId = 1000
@@ -62,6 +70,22 @@ export class FakeTelegram {
           ok: true,
           result: { message_id, date: Math.floor(Date.now() / 1000), chat: { id: p.chat_id }, text: p.text },
         }
+      }
+      case 'sendPhoto':
+      case 'sendDocument': {
+        const message_id = this.nextMessageId++
+        this.messages.set(`${p.chat_id}:${message_id}`, {
+          text: (p.caption as string | undefined) ?? '',
+          reply_markup: p.reply_markup,
+          kind: method === 'sendPhoto' ? 'photo' : 'document',
+          file: p.photo ?? p.document,
+        } as never)
+        return { ok: true, result: { message_id, date: Math.floor(Date.now() / 1000), chat: { id: p.chat_id } } }
+      }
+      case 'getFile': {
+        const file = this.files.get(p.file_id as string)
+        if (!file) return { ok: false, error_code: 400, description: 'Bad Request: invalid file_id' }
+        return { ok: true, result: { file_id: p.file_id, file_unique_id: p.file_id, file_size: file.length, file_path: `files/${p.file_id}` } }
       }
       case 'editMessageText': {
         const key = `${p.chat_id}:${p.message_id}`
@@ -158,6 +182,41 @@ export class FakeTelegram {
     const last = entries.at(-1)
     if (!last) return undefined
     return { messageId: Number(last[0].split(':')[1]), ...last[1] } as never
+  }
+
+  privatePhoto(from: TgUser, fileId: string, caption?: string, fileSize?: number) {
+    return this.privateMedia(from, {
+      photo: [
+        { file_id: `${fileId}-small`, file_unique_id: 's', width: 90, height: 90, file_size: 100 },
+        { file_id: fileId, file_unique_id: fileId, width: 1280, height: 960, file_size: fileSize ?? this.files.get(fileId)?.length },
+      ],
+      ...(caption ? { caption } : {}),
+    })
+  }
+
+  privateDocument(from: TgUser, fileId: string, fileName: string, mimeType: string, caption?: string, fileSize?: number) {
+    return this.privateMedia(from, {
+      document: {
+        file_id: fileId,
+        file_unique_id: fileId,
+        file_name: fileName,
+        mime_type: mimeType,
+        file_size: fileSize ?? this.files.get(fileId)?.length,
+      },
+      ...(caption ? { caption } : {}),
+    })
+  }
+
+  privateMedia(from: TgUser, media: Record<string, unknown>) {
+    return this.update({
+      message: {
+        message_id: this.nextMessageId++,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: from.id, type: 'private', first_name: from.first_name },
+        from: { is_bot: false, ...from },
+        ...media,
+      },
+    })
   }
 
   private update(body: Record<string, unknown>) {

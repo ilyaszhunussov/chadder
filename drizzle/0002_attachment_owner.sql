@@ -1,0 +1,2 @@
+ALTER TABLE "attachments" ADD COLUMN "uploaded_by_visitor_id" uuid;--> statement-breakpoint
+ALTER TABLE "attachments" ADD CONSTRAINT "attachments_uploaded_by_visitor_id_visitors_id_fk" FOREIGN KEY ("uploaded_by_visitor_id") REFERENCES "public"."visitors"("id") ON DELETE cascade ON UPDATE no action;

@@ -2,10 +2,11 @@
 // check (FR-24) and operator registration on /start. Runs in webhook mode.
 import { createHmac } from 'node:crypto'
 import { Bot, BotError, type Context } from 'grammy'
-import { eq } from 'drizzle-orm'
+import { and, asc, eq, exists, isNull } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { operators, workspaces } from '../db/schema.js'
+import { attachments, messages, operators, workspaces } from '../db/schema.js'
+import { cleanFilename, cleanMimeType, MAX_ATTACHMENT_BYTES, saveAttachment } from '../attachments.js'
 import type { Outbox } from '../queue.js'
 import {
   activeOperators,
@@ -38,6 +39,8 @@ export interface CreateBotOptions {
   workspaceId: string
   /** Sends cards and relayed messages to Telegram. */
   outbox?: Outbox
+  /** Downloads a file from Telegram by its file_path; replaced in tests. */
+  downloadFile?: (filePath: string) => Promise<Buffer>
   /** Skips the getMe call; used by tests. */
   botInfo?: NonNullable<NonNullable<ConstructorParameters<typeof Bot>[1]>['botInfo']>
 }
@@ -59,6 +62,7 @@ export function createBot({
   config,
   workspaceId,
   outbox,
+  downloadFile = (filePath) => telegramDownload(token, filePath),
   botInfo,
 }: CreateBotOptions): ChadderBot {
   const bot = new Bot(token, botInfo ? { botInfo } : {})
@@ -173,12 +177,71 @@ export function createBot({
     })
   })
 
-  // Photos and files: second part of task 7 (FR-16).
-  privateChat.on('message', (ctx) => ctx.reply(texts.attachmentsLater))
+  // FR-16: photos and files from the operator go to the visitor; the caption is the text.
+  privateChat.on(['message:photo', 'message:document'], async (ctx) => {
+    const me = (await findOperator(db, workspaceId, ctx.from.id))!
+    const replied = conversationNumberIn(ctx.message.reply_to_message?.text ?? ctx.message.reply_to_message?.caption)
+    const target = await resolveTarget(db, me, replied)
+    if (!target.ok) {
+      if (target.reason === 'not_yours' && replied !== undefined) {
+        return void (await ctx.reply(texts.notYourChatToReply(replied)))
+      }
+      const open = await myOpenChats(db, me.id)
+      return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
+    }
+
+    const photo = ctx.message.photo?.at(-1) // the largest size
+    const doc = ctx.message.document
+    const fileId = photo?.file_id ?? doc!.file_id
+    const size = photo?.file_size ?? doc?.file_size ?? 0
+    if (size > MAX_ATTACHMENT_BYTES) return void (await ctx.reply(texts.fileTooLarge))
+
+    let data: Buffer
+    try {
+      const file = await ctx.api.getFile(fileId)
+      data = await downloadFile(file.file_path!)
+    } catch {
+      return void (await ctx.reply(texts.fileFailed))
+    }
+    if (data.length > MAX_ATTACHMENT_BYTES) return void (await ctx.reply(texts.fileTooLarge))
+
+    const message = await addOperatorMessage(db, {
+      conversationId: target.chat.id,
+      operatorId: me.id,
+      text: ctx.message.caption ?? null,
+      tgMessageId: ctx.message.message_id,
+    })
+    await saveAttachment(db, {
+      filename: photo ? `photo-${ctx.message.message_id}.jpg` : cleanFilename(doc!.file_name),
+      mimeType: photo ? 'image/jpeg' : cleanMimeType(doc!.mime_type),
+      data,
+      messageId: message.id,
+    })
+  })
+
+  privateChat.on('message', (ctx) => ctx.reply(texts.unsupportedMedia))
 
   // --- Button presses: members only (FR-24) --------------------------------------
 
   const refreshCard = (conversationId: string) => outbox?.card(conversationId)
+
+  /** Files a visitor sent before the chat was taken: the history only names them, so send them. */
+  const relayWaitingFiles = async (conversationId: string) => {
+    if (!outbox) return
+    const waiting = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, conversationId),
+          eq(messages.authorType, 'visitor'),
+          isNull(messages.deliveredToTgAt),
+          exists(db.select({ one: attachments.id }).from(attachments).where(eq(attachments.messageId, messages.id))),
+        ),
+      )
+      .orderBy(asc(messages.createdAt), asc(messages.id))
+    for (const m of waiting) await outbox.relay(conversationId, m.id)
+  }
   const handleOf = (from: { username?: string; first_name: string }) =>
     from.username ? `@${from.username}` : from.first_name
   const alert = (ctx: Context, text: string) =>
@@ -242,6 +305,7 @@ export function createBot({
         await ctx.answerCallbackQuery({ text: texts.tookToast(conversation.number) })
         const dm = await takenMessage(db, config, conversation.id, texts.tookDmIntro(conversation.number))
         await sendPrivately(ctx.from.id, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
+        await relayWaitingFiles(conversation.id)
         return
       }
 
@@ -286,6 +350,7 @@ export function createBot({
           texts.assignedDmIntro(handleOf(ctx.from), conversation.number),
         )
         await sendPrivately(target.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
+        await relayWaitingFiles(conversation.id)
         if (assignee) {
           await db
             .update(operators)
@@ -339,4 +404,10 @@ async function registerOperator(db: Db, workspaceId: string, ctx: Context): Prom
       target: [operators.workspaceId, operators.tgUserId],
       set: { tgUsername: from.username ?? null, displayName, leftGroupAt: null },
     })
+}
+
+async function telegramDownload(token: string, filePath: string): Promise<Buffer> {
+  const res = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`)
+  if (!res.ok) throw new Error(`telegram file download failed: ${res.status}`)
+  return Buffer.from(await res.arrayBuffer())
 }

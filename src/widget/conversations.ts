@@ -1,6 +1,7 @@
 // Conversation rules for the widget side: one open conversation per visitor (task 3),
 // a finished conversation is never reopened (FR-18).
 import { and, asc, desc, eq, ne, sql } from 'drizzle-orm'
+import { attachmentsOf, linkVisitorUploads, type AttachmentView } from '../attachments.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
 
@@ -22,6 +23,7 @@ export interface MessageView {
   /** Operator's first name only (FR-28); null for visitor and system messages. */
   operatorName: string | null
   text: string | null
+  attachments: AttachmentView[]
   createdAt: string
 }
 
@@ -62,7 +64,7 @@ export async function getOpenConversationView(db: Db, visitorId: string): Promis
  */
 export async function addVisitorMessage(
   db: Db,
-  input: { workspaceId: string; visitorId: string; text: string; pageUrl?: string },
+  input: { workspaceId: string; visitorId: string; text: string | null; attachmentIds?: string[]; pageUrl?: string },
 ): Promise<{ conversation: ConversationView; message: MessageView; created: boolean }> {
   const { conversation, message, created } = await db.transaction(async (tx) => {
     // Serialize writers per visitor so the open-conversation check and insert are atomic.
@@ -99,12 +101,15 @@ export async function addVisitorMessage(
       .insert(messages)
       .values({ conversationId: current!.id, authorType: 'visitor', text: input.text })
       .returning()
+    // FR-16: uploads become part of the message; a foreign or reused id rolls everything back.
+    await linkVisitorUploads(tx, input.visitorId, message!.id, input.attachmentIds ?? [])
     return { conversation: current!, message: message!, created }
   })
 
+  const view = await toView(db, conversation)
   return {
-    conversation: await toView(db, conversation),
-    message: messageView(message, null),
+    conversation: view,
+    message: view.messages.find((m) => m.id === message.id)!,
     created,
   }
 }
@@ -116,16 +121,24 @@ async function toView(db: Db, conversation: Conversation): Promise<ConversationV
     .leftJoin(operators, eq(messages.authorId, operators.id))
     .where(eq(messages.conversationId, conversation.id))
     .orderBy(asc(messages.createdAt), asc(messages.id))
+  const files = await attachmentsOf(
+    db,
+    rows.map((r) => r.message.id),
+  )
   return {
     id: conversation.id,
     number: conversation.number,
     status: conversation.status,
     createdAt: conversation.createdAt.toISOString(),
-    messages: rows.map((r) => messageView(r.message, r.operatorName)),
+    messages: rows.map((r) => messageView(r.message, r.operatorName, files.get(r.message.id) ?? [])),
   }
 }
 
-function messageView(message: Message, operatorDisplayName: string | null): MessageView {
+function messageView(
+  message: Message,
+  operatorDisplayName: string | null,
+  attachments: AttachmentView[],
+): MessageView {
   return {
     id: message.id,
     authorType: message.authorType,
@@ -134,6 +147,7 @@ function messageView(message: Message, operatorDisplayName: string | null): Mess
         ? (operatorDisplayName.split(/\s+/)[0] ?? null)
         : null,
     text: message.text,
+    attachments,
     createdAt: message.createdAt.toISOString(),
   }
 }

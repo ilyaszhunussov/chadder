@@ -2,6 +2,7 @@
 // who the visitor is, the start of the conversation, and Finish / Release buttons.
 import { asc, eq } from 'drizzle-orm'
 import type { InlineKeyboardMarkup } from 'grammy/types'
+import { attachmentsOf } from '../attachments.js'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors } from '../db/schema.js'
@@ -36,7 +37,7 @@ export async function takenMessage(
   const { conversation, visitor } = row!
 
   const history = await db
-    .select({ authorType: messages.authorType, text: messages.text, operator: operators.displayName })
+    .select({ id: messages.id, authorType: messages.authorType, text: messages.text, operator: operators.displayName })
     .from(messages)
     .leftJoin(operators, eq(messages.authorId, operators.id))
     .where(eq(messages.conversationId, conversationId))
@@ -49,9 +50,15 @@ export async function takenMessage(
   }
   head.push('', `<b>${escapeHtml('Messages so far:')}</b>`)
 
+  const files = await attachmentsOf(
+    db,
+    history.map((m) => m.id),
+  )
   const lines = history.map((m) => {
     const who = m.authorType === 'visitor' ? visitorName : m.authorType === 'operator' ? (m.operator ?? 'Operator') : 'System'
-    return `${escapeHtml(who)}: ${escapeHtml(m.text ?? '')}`
+    const names = (files.get(m.id) ?? []).map((f) => `📎 ${f.filename}`)
+    const body = [m.text ?? '', ...names].filter(Boolean).join(' ')
+    return `${escapeHtml(who)}: ${escapeHtml(body)}`
   })
 
   // Keep the most recent messages that fit into one Telegram message.

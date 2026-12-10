@@ -173,6 +173,9 @@ function checkCrossRules(file: FileConfig, env: EnvConfig): string[] {
     else if (env.SETUP_CODE.length < 6) issues.push('SETUP_CODE: must be at least 6 characters')
   }
   if (file.storage.files === 's3') {
+    issues.push('storage.files: s3 is not supported yet; use postgres')
+  }
+  if (file.storage.files === 's3') {
     for (const name of ['S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
       if (!env[name]) issues.push(`${name}: is required when storage.files is s3`)
     }

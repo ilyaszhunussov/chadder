@@ -52,7 +52,7 @@ export async function resolveTarget(
 
 export async function addOperatorMessage(
   db: Db,
-  input: { conversationId: string; operatorId: string; text: string; tgMessageId: number },
+  input: { conversationId: string; operatorId: string; text: string | null; tgMessageId: number },
 ) {
   const [message] = await db
     .insert(messages)

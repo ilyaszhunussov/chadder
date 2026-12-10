@@ -51,5 +51,7 @@ export const texts = {
   notYourChatToReply: (n: number) => `Chat #${n} is not yours any more, so this message was not sent.`,
   pickChat: 'Choose the chat your messages go to:',
   switched: (n: number, visitor: string) => `Now replying to chat #${n} · ${visitor}.`,
-  attachmentsLater: 'Photos and files start working in the next version. Please send text for now.',
+  unsupportedMedia: 'I can pass on text, photos and files. Please send it as one of those.',
+  fileTooLarge: 'Files can be up to 20 MB. Please send a smaller file.',
+  fileFailed: 'I could not get this file from Telegram. Please try sending it again.',
 } as const

@@ -18,8 +18,9 @@ The `visitorToken` is a JWT that Chadder signs with its own session secret (not 
 | --- | --- | --- |
 | `POST /api/widget/session` | siteKey, pageUrl and identityToken (or anonymous form fields) | visitorToken (24 h) and the open conversation with its messages, if any |
 | `GET /api/widget/conversation` | visitorToken | Current conversation and its messages (for reconnecting) |
-| `POST /api/widget/messages` | text (1–4000 characters), attachmentIds | `201` with message and conversation. If there is no open conversation, a new one is created |
-| `POST /api/widget/attachments` | File up to 20 MB (multipart) | attachmentId |
+| `POST /api/widget/messages` | text (up to 4000 characters) and/or attachmentIds (up to 10 own, unused uploads) | `201` with message and conversation. If there is no open conversation, a new one is created |
+| `POST /api/widget/attachments` | One file up to 20 MB as `multipart/form-data` | `201` with `{ attachmentId, filename, mimeType, size }`; send it with `POST /messages` |
+| `GET /api/widget/attachments/:id` | visitorToken | The file, for the visitor who uploaded it or whose conversation it is in. JPEG, PNG, GIF and WebP are served inline; everything else as `application/octet-stream` download with `nosniff` |
 | `POST /api/widget/conversation/end` | visitorToken | Conversation ended by the visitor |
 
 ### Shapes
@@ -38,7 +39,15 @@ type Message = {
   authorType: 'visitor' | 'operator' | 'system'
   operatorName: string | null    // operator's first name only (FR-28)
   text: string | null
+  attachments: Attachment[]
   createdAt: string
+}
+
+type Attachment = {
+  id: string                     // download with GET /api/widget/attachments/:id
+  filename: string
+  mimeType: string
+  size: number                   // bytes
 }
 ```
 
@@ -49,10 +58,13 @@ type Message = {
 | Status | Code | When |
 | --- | --- | --- |
 | 400 | `invalid_request`, `invalid_message` | Body does not match the contract |
+| 400 | `invalid_attachment` | An attachmentId is unknown, someone else's or already sent |
 | 401 | `invalid_identity_token` | Identity token missing or rejected (FR-7) |
 | 401 | `invalid_visitor_token` | visitorToken missing, invalid or expired |
 | 403 | `origin_not_allowed` | Request from an origin not in `widget.allowedOrigins` |
 | 404 | `unknown_site` | siteKey does not match this instance |
+| 404 | `not_found` | File does not exist or is not the visitor's |
+| 413 | `file_too_large` | Upload over 20 MB |
 
 ## Backend → widget (WebSocket `/api/widget/ws`)
 
@@ -91,7 +103,7 @@ Bot commands:
 | `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24) |
 | `/switch [n]` | Private chat | Without a number: lists the operator's open chats as buttons. With a number: makes chat #n the active one (FR-15) |
 
-Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`. An operator's text goes to the chat named in the message they reply to (`#142`), otherwise to their active chat; with exactly one open chat it goes there.
+Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`; files arrive as photos (JPEG, PNG, WebP up to 10 MB) or documents with that label as the caption. Photos and documents the operator sends go to the visitor, with the caption as the text; other media (voice, video, stickers) get a note. An operator's text goes to the chat named in the message they reply to (`#142`), otherwise to their active chat; with exactly one open chat it goes there.
 
 ## Website → Chadder (identity token)
 

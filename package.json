@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",
+    "@fastify/multipart": "^10.1.9",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.8",
     "grammy": "^1.48.0",

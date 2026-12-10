@@ -54,7 +54,8 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
     status: conversation.status,
     fields: resolveCardFields(visitor.attributes, config.card.fields),
     pageUrl: conversation.pageUrl,
-    firstMessage: first?.text ?? null,
+    // A first message with only files shows as "📎 File" on the card.
+    firstMessage: first ? (first.text ?? '📎 File') : null,
     messageCount: total,
     assignee: assignee ? operatorHandle(assignee) : null,
   })

@@ -1,6 +1,17 @@
 // Widget REST API (contracts: "Widget → backend").
+import multipart from '@fastify/multipart'
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify'
 import { z } from 'zod'
+import {
+  AttachmentError,
+  cleanFilename,
+  cleanMimeType,
+  isInlineImage,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  saveAttachment,
+  visitorFile,
+} from '../attachments.js'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { verifyIdentityToken } from '../identity/token.js'
@@ -29,12 +40,16 @@ const sessionBody = z.object({
   identityToken: z.string().min(1).optional(),
 })
 
-const messageBody = z.object({
-  text: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
-  attachmentIds: z.array(z.string()).max(0, 'attachments arrive in a later version').optional(),
-})
+const messageBody = z
+  .object({
+    text: z.string().trim().max(MAX_MESSAGE_LENGTH).optional(),
+    attachmentIds: z.array(z.uuid()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+  })
+  .refine((b) => Boolean(b.text) || (b.attachmentIds?.length ?? 0) > 0, 'text or attachments required')
 
 export async function widgetRoutes(app: FastifyInstance, { db, config, workspace, outbox }: WidgetRoutesOptions) {
+  await app.register(multipart, { limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 0 } })
+
   async function authenticate(request: FastifyRequest, reply: FastifyReply): Promise<VisitorSession | null> {
     const header = request.headers.authorization
     const token = header?.startsWith('Bearer ') ? header.slice('Bearer '.length) : undefined
@@ -87,14 +102,28 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     if (!session) return reply
     const body = messageBody.safeParse(request.body)
     if (!body.success) {
-      return sendError(reply, 400, 'invalid_message', `Text is required, up to ${MAX_MESSAGE_LENGTH} characters`)
+      return sendError(
+        reply,
+        400,
+        'invalid_message',
+        `Send text (up to ${MAX_MESSAGE_LENGTH} characters) and/or up to ${MAX_ATTACHMENTS_PER_MESSAGE} attachments`,
+      )
     }
-    const result = await addVisitorMessage(db, {
-      workspaceId: workspace.id,
-      visitorId: session.visitorId,
-      text: body.data.text,
-      pageUrl: session.pageUrl,
-    })
+    let result: Awaited<ReturnType<typeof addVisitorMessage>>
+    try {
+      result = await addVisitorMessage(db, {
+        workspaceId: workspace.id,
+        visitorId: session.visitorId,
+        text: body.data.text || null,
+        attachmentIds: body.data.attachmentIds,
+        pageUrl: session.pageUrl,
+      })
+    } catch (e) {
+      if (e instanceof AttachmentError) {
+        return sendError(reply, 400, 'invalid_attachment', 'Unknown or already used attachment')
+      }
+      throw e
+    }
     request.log.info(
       { conversationId: result.conversation.id, created: result.created },
       'visitor message stored',
@@ -112,5 +141,52 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       })
     }
     return reply.code(201).send({ message: result.message, conversation: result.conversation })
+  })
+
+  // FR-16: a visitor uploads a file first, then sends it with POST /messages.
+  app.post('/api/widget/attachments', async (request, reply) => {
+    const session = await authenticate(request, reply)
+    if (!session) return reply
+    if (!request.isMultipart()) return sendError(reply, 400, 'invalid_request', 'Send the file as multipart/form-data')
+
+    const file = await request.file()
+    if (!file) return sendError(reply, 400, 'invalid_request', 'No file in the request')
+    let data: Buffer
+    try {
+      data = await file.toBuffer()
+    } catch {
+      return sendError(reply, 413, 'file_too_large', 'Files can be up to 20 MB')
+    }
+    if (data.length === 0) return sendError(reply, 400, 'invalid_request', 'The file is empty')
+
+    const saved = await saveAttachment(db, {
+      filename: cleanFilename(file.filename),
+      mimeType: cleanMimeType(file.mimetype),
+      data,
+      uploadedByVisitorId: session.visitorId,
+    })
+    request.log.info({ attachmentId: saved.id, size: saved.size }, 'attachment uploaded')
+    return reply
+      .code(201)
+      .send({ attachmentId: saved.id, filename: saved.filename, mimeType: saved.mimeType, size: saved.size })
+  })
+
+  app.get<{ Params: { id: string } }>('/api/widget/attachments/:id', async (request, reply) => {
+    const session = await authenticate(request, reply)
+    if (!session) return reply
+    const id = z.uuid().safeParse(request.params.id)
+    const file = id.success ? await visitorFile(db, session.visitorId, id.data) : undefined
+    if (!file?.data) return sendError(reply, 404, 'not_found', 'File not found')
+
+    // Only known image types are shown inline; anything else is a download that never runs
+    // in the browser.
+    const inline = isInlineImage(file.mimeType)
+    return reply
+      .header('Content-Type', inline ? file.mimeType : 'application/octet-stream')
+      .header('Content-Disposition', `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.filename)}`)
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Content-Security-Policy', "default-src 'none'; sandbox")
+      .header('Cache-Control', 'private, max-age=3600')
+      .send(file.data)
   })
 }

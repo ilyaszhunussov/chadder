@@ -153,6 +153,8 @@ export const attachments = pgTable(
     id: id(),
     // Uploaded before the message is sent (POST /api/widget/attachments), linked on send.
     messageId: uuid('message_id').references(() => messages.id, { onDelete: 'cascade' }),
+    // Set for widget uploads: only this visitor may attach and download the file.
+    uploadedByVisitorId: uuid('uploaded_by_visitor_id').references(() => visitors.id, { onDelete: 'cascade' }),
     filename: text('filename').notNull(),
     mimeType: text('mime_type').notNull(),
     size: integer('size').notNull(),
