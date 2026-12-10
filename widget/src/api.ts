@@ -1,0 +1,127 @@
+// Talks to Chadder: REST for actions, WebSocket for live updates (contracts.md).
+import type { Attachment, Conversation, InitOptions, LiveEvent, Message, WidgetSettings } from './types.js'
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+  ) {
+    super(code)
+  }
+}
+
+export interface Session {
+  widget: WidgetSettings
+  conversation: Conversation | null
+}
+
+export class ChadderClient {
+  private visitorToken: string | null = null
+  private socket: WebSocket | null = null
+  private retryMs = 1000
+  private connectedBefore = false
+  private stopped = false
+
+  constructor(
+    private options: InitOptions,
+    private baseUrl: string,
+  ) {}
+
+  /** POST /api/widget/session with a fresh identity token. */
+  async start(): Promise<Session> {
+    const identityToken = await this.options.getIdentityToken()
+    const res = await this.request<{ visitorToken: string; widget: WidgetSettings; conversation: Conversation | null }>(
+      'POST',
+      '/api/widget/session',
+      { siteKey: this.options.siteKey, pageUrl: location.href, identityToken },
+      false,
+    )
+    this.visitorToken = res.visitorToken
+    return { widget: res.widget, conversation: res.conversation }
+  }
+
+  async current(): Promise<Conversation | null> {
+    return (await this.request<{ conversation: Conversation | null }>('GET', '/api/widget/conversation')).conversation
+  }
+
+  async send(text: string, attachmentIds: string[] = []): Promise<{ message: Message; conversation: Conversation }> {
+    return this.request('POST', '/api/widget/messages', { text: text || undefined, attachmentIds })
+  }
+
+  async upload(file: File): Promise<Attachment & { attachmentId: string }> {
+    const form = new FormData()
+    form.append('file', file, file.name)
+    return this.request('POST', '/api/widget/attachments', form)
+  }
+
+  async end(): Promise<void> {
+    await this.request('POST', '/api/widget/conversation/end')
+  }
+
+  /** A file as an object URL; downloads need the visitorToken, so plain links would not work. */
+  async fileUrl(attachmentId: string): Promise<string> {
+    const res = await this.fetchWithSession('GET', `/api/widget/attachments/${attachmentId}`)
+    return URL.createObjectURL(await res.blob())
+  }
+
+  /** Live updates; reconnects with backoff (1 s doubling up to 30 s) and calls onReconnect to catch up. */
+  connect(onEvent: (e: LiveEvent) => void, onReconnect: () => void): void {
+    if (!this.visitorToken || this.stopped) return
+    const url = new URL('/api/widget/ws', this.baseUrl)
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:'
+    url.searchParams.set('token', this.visitorToken)
+    const socket = new WebSocket(url)
+    this.socket = socket
+    socket.onopen = () => {
+      if (this.connectedBefore) onReconnect()
+      this.connectedBefore = true
+      this.retryMs = 1000
+    }
+    socket.onmessage = (e) => {
+      try {
+        onEvent(JSON.parse(String(e.data)) as LiveEvent)
+      } catch {
+        // ignore malformed frames
+      }
+    }
+    socket.onclose = async (e) => {
+      if (this.stopped) return
+      // 4401: the session expired; start a new one before reconnecting.
+      if (e.code === 4401) await this.start().catch(() => undefined)
+      const wait = this.retryMs
+      this.retryMs = Math.min(this.retryMs * 2, 30_000)
+      setTimeout(() => this.connect(onEvent, onReconnect), wait)
+    }
+  }
+
+  stop(): void {
+    this.stopped = true
+    this.socket?.close()
+  }
+
+  private async request<T>(method: string, path: string, body?: unknown, withSession = true): Promise<T> {
+    const res = await this.fetchWithSession(method, path, body, withSession)
+    return (await res.json()) as T
+  }
+
+  private async fetchWithSession(method: string, path: string, body?: unknown, withSession = true, retried = false): Promise<Response> {
+    const headers: Record<string, string> = {}
+    if (withSession && this.visitorToken) headers.authorization = `Bearer ${this.visitorToken}`
+    const isForm = typeof FormData !== 'undefined' && body instanceof FormData
+    if (body !== undefined && !isForm) headers['content-type'] = 'application/json'
+    const res = await fetch(new URL(path, this.baseUrl), {
+      method,
+      headers,
+      body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
+    })
+    if (res.ok) return res
+    const error = (await res.json().catch(() => ({}))) as { error?: { code?: string } }
+    const code = error.error?.code ?? 'unknown'
+    // The 24-hour session ran out: get a new one with a fresh identity token and try once more.
+    if (code === 'invalid_visitor_token' && withSession && !retried) {
+      await this.start()
+      return this.fetchWithSession(method, path, body, withSession, true)
+    }
+    throw new ApiError(res.status, code)
+  }
+}

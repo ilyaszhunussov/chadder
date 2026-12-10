@@ -30,6 +30,7 @@ type Conversation = {
   id: string
   number: number                 // #142 on the card
   status: 'new' | 'taken' | 'finished'
+  operatorName: string | null    // first name of the assignee; null while waiting
   createdAt: string              // ISO 8601
   messages: Message[]            // oldest first
 }
@@ -51,7 +52,7 @@ type Attachment = {
 }
 ```
 
-`POST /session` returns `{ visitorToken, conversation: Conversation | null }`; `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
+`POST /session` returns `{ visitorToken, widget: WidgetSettings, conversation: Conversation | null }`, where `WidgetSettings` is `{ color, position, greeting, defaultLocale, privacyPolicyUrl }` from the config; `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
 
 When a conversation ends, Chadder adds a `system` message with the closing text from "Card and bot messages" in the spec. It is stored in English; the widget translates it in task 15 (FR-26).
 
@@ -68,14 +69,32 @@ When a conversation ends, Chadder adds a `system` message with the closing text 
 | 404 | `not_found` | File does not exist or is not the visitor's |
 | 404 | `no_open_conversation` | End chat without an open conversation |
 | 413 | `file_too_large` | Upload over 20 MB |
+| 429 | `rate_limited` | More than 20 messages or 10 uploads per minute from one visitor |
 
 ## Backend → widget (WebSocket `/api/widget/ws`)
 
+Connect to `/api/widget/ws?token=<visitorToken>` (browsers cannot set headers on a WebSocket; request logs never include the query). A bad or expired token closes the socket with code `4401`; the widget then starts a new session. Every frame is `{ "type", "data" }` and goes to all open tabs of that visitor only.
+
 | Event | Data |
 | --- | --- |
-| `message.created` | Operator or system message |
-| `conversation.assigned` | Operator name (first name only, FR-28) |
-| `conversation.finished` | Who ended it: operator or visitor |
+| `message.created` | A `Message`: an operator reply or a system message (the closing text) |
+| `conversation.assigned` | `{ conversationId, operatorName }` (first name only, FR-28) on take, assign and handover; `operatorName: null` after Release (waiting again) |
+| `conversation.finished` | `{ conversationId, by: 'operator' \| 'visitor' }` |
+
+## Embedding the widget
+
+```html
+<script src="https://chat.example.com/widget.js"></script>
+<script>
+  Chadder.init({
+    siteKey: 'pk_…',                                  // printed by Chadder on first start
+    getIdentityToken: () => fetch('/chadder/identity-token', { method: 'POST' })
+      .then((r) => r.json()).then((r) => r.token),   // your backend issues it
+  })
+</script>
+```
+
+`GET /widget.js` serves the bundle; the widget talks to the origin it was loaded from (or `baseUrl` in `init`). If no session can be started (no valid identity token), the widget stays hidden.
 
 ## Telegram → backend
 

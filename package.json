@@ -10,12 +10,13 @@
   },
   "scripts": {
     "dev": "tsx watch src/index.ts",
-    "build": "tsc",
+    "build": "tsc && node scripts/build-widget.mjs",
     "start": "node dist/index.js",
-    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "typecheck": "tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p widget/tsconfig.json",
     "test": "vitest run",
     "db:generate": "drizzle-kit generate",
-    "dev:message": "tsx src/dev/send-test-message.ts"
+    "dev:message": "tsx src/dev/send-test-message.ts",
+    "build:widget": "node scripts/build-widget.mjs"
   },
   "dependencies": {
     "@fastify/cors": "^11.4.3",

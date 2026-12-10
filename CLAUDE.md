@@ -38,7 +38,8 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 | `docker compose up -d postgres` | Run only PostgreSQL, for local dev and tests |
 | `npm run dev` | Run the server with reload (needs `DATABASE_URL`) |
 | `npm test` | Run all tests; each run creates a fresh `chadder_test` database next to `DATABASE_URL` (default `postgres://chadder:chadder@localhost:5432/chadder`) |
-| `npm run typecheck` | TypeScript check of `src/` and `test/` |
+| `npm run typecheck` | TypeScript check of `src/`, `test/` and `widget/` |
+| `npm run build:widget` | Bundle the widget into `widget/dist/chadder.js` (served at `/widget.js`); fails over 50 KB gzipped |
 | `npm run db:generate` | Generate a migration in `drizzle/` after changing `src/db/schema.ts` |
 | `docker compose exec chadder node dist/dev/send-test-message.js "Hello" [visitor-id] [--file]` | Send a message as a fictional visitor (needs the bot set up); `--file` attaches a sample PDF; `--end [visitor-id]` presses End chat |
 
@@ -64,7 +65,8 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/finish.ts`: finishing a conversation by the operator or the visitor (atomic, adds the closing system message, clears watchers and active chats).
 - `src/identity/visitor-name.ts`: the visitor's first name for labels.
 - `src/attachments.ts`: files (FR-16): storage in PostgreSQL, ownership checks, safe download rules (only common images inline).
-- `src/widget/`: widget REST API (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`).
+- `src/widget/`: widget REST API and WebSocket (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`), live updates to open widgets (`live.ts`, `LiveHub`), per-visitor rate limits (`rate-limit.ts`).
+- `widget/src/`: the website widget (Preact in Shadow DOM): `index.tsx` (`Chadder.init`), `App.tsx` (UI), `api.ts` (REST + WebSocket client), `state.ts` (pure state logic, tested in `test/widget-state.test.ts`), `texts.ts`, `styles.ts`. Built by `scripts/build-widget.mjs`.
 - `src/bot/`: Telegram bot (`bot.ts`: handlers and `/setup`; `membership.ts`: FR-24 check with a 5-minute cache; `webhook.ts`: webhook route; `texts.ts`: all bot texts; `card.ts`: card rendering; `card-sync.ts`: post or edit the card from database state; `assignment.ts`: atomic take, release and assign; `taken-message.ts`: the operator's private message with the start of the conversation; `relay.ts`: visitor → operator; `operator-messages.ts`: operator → visitor, reply routing and /switch; `history.ts`: /history periods, pages and transcripts (split or .txt); `watchers.ts`: Check chat watchers and their copies; `group-events.ts`: an operator leaves (FR-19), the bot is removed or returns (FR-20); `workers.ts`: queue workers).
 - `src/queue.ts`: pg-boss send queue behind the `Outbox` interface. Card jobs use the `stately` policy keyed by conversation, so bursts collapse and a card is never posted twice; relayed messages use `key_strict_fifo`, so a conversation's messages keep their order. Failures retry with backoff (FR-21). Tests pass an inline `Outbox` to run Telegram work synchronously.
 - `src/dev/send-test-message.ts`: sends a message as a fictional visitor, for trying the bot before the widget exists.
@@ -73,4 +75,4 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config, identity tokens and an inline `Outbox`; `test/fake-telegram.ts` stands in for the Telegram Bot API (records calls, delivers updates through the webhook, serves files for downloads).
 - `specs/`: specification and contracts.
 
-Planned: `widget/` (task 11), `examples/test-site/` (task 12).
+Planned: `examples/test-site/` (task 12).

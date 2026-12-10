@@ -12,3 +12,5 @@ chadder.config.yaml
 .DS_Store
 .idea/
 .vscode/
+
+widget/dist/

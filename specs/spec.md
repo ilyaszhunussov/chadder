@@ -394,7 +394,7 @@ Visitor data is stored only in the database on the server of the team that deplo
 - Messages between the widget and Telegram are delivered in under 2 s.
 - Widget size up to 50 KB gzipped. The widget does not block page load and is isolated from the page's CSS (Shadow DOM).
 - The Telegram API rate-limits requests, so outgoing messages go through a queue with retries.
-- Security: visitor data is verified by the identity token signature (HS256); Chadder never receives the website's sessions or passwords; the widget accepts requests only from allowed origins (CORS / Origin); visitor messages are rate-limited.
+- Security: visitor data is verified by the identity token signature (HS256); Chadder never receives the website's sessions or passwords; the widget accepts requests only from allowed origins (CORS / Origin); visitor messages are rate-limited (20 messages and 10 uploads per minute per visitor).
 - Where and how visitor data is stored is covered in "Data privacy".
 
 **Out of scope for the first version:**
