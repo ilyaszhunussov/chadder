@@ -213,6 +213,15 @@ describe('FR-14: Assign (admins only)', () => {
     expect(tg.lastSent(anna.id)!.text).toContain(`@ilyas assigned chat #${c.number} to you`)
     expect(tg.lastSent(ilyas.id)!.text).toBe(`✅ Chat #${c.number} assigned to @anna.`)
     expect((await cardText(c.id)).text).toContain('Already taken by @anna')
+    expect((await cardText(c.id)).text).toContain('↪️ Assigned by @ilyas')
+  })
+
+  it('taking or releasing clears the note', async () => {
+    const c = await newConversation()
+    await press(ilyas, `assign_to:${c.number}:${anna.id}`)
+    await press(anna, `release:${c.number}`)
+    await press(ilyas, `take:${c.number}`)
+    expect((await cardText(c.id)).text).not.toContain('↪️')
   })
 
   it('reassigning a taken conversation tells the previous operator', async () => {

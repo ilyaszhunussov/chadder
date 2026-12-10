@@ -38,7 +38,7 @@ export async function activeOperators(db: Db, workspaceId: string): Promise<Oper
 export async function takeConversation(db: Db, conversationId: string, operatorId: string) {
   const [taken] = await db
     .update(conversations)
-    .set({ status: 'taken', assigneeId: operatorId })
+    .set({ status: 'taken', assigneeId: operatorId, assignmentNote: null })
     .where(and(eq(conversations.id, conversationId), eq(conversations.status, 'new')))
     .returning()
   if (taken) await setActive(db, operatorId, conversationId)
@@ -46,10 +46,10 @@ export async function takeConversation(db: Db, conversationId: string, operatorI
 }
 
 /** FR-14: an admin hands an open conversation to another operator; no consent needed. */
-export async function assignConversation(db: Db, conversationId: string, operatorId: string) {
+export async function assignConversation(db: Db, conversationId: string, operatorId: string, note: string) {
   const [assigned] = await db
     .update(conversations)
-    .set({ status: 'taken', assigneeId: operatorId })
+    .set({ status: 'taken', assigneeId: operatorId, assignmentNote: note })
     .where(and(eq(conversations.id, conversationId), ne(conversations.status, 'finished')))
     .returning()
   if (assigned) await setActive(db, operatorId, conversationId)
@@ -60,7 +60,7 @@ export async function assignConversation(db: Db, conversationId: string, operato
 export async function releaseConversation(db: Db, conversationId: string, operatorId: string) {
   const [released] = await db
     .update(conversations)
-    .set({ status: 'new', assigneeId: null })
+    .set({ status: 'new', assigneeId: null, assignmentNote: null })
     .where(
       and(
         eq(conversations.id, conversationId),

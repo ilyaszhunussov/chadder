@@ -64,7 +64,10 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
   if (!successorUser) {
     // No human admin to hand the chats to: back to the shared pool, visible on the cards.
     for (const c of open) {
-      await db.update(conversations).set({ status: 'new', assigneeId: null }).where(eq(conversations.id, c.id))
+      await db
+        .update(conversations)
+        .set({ status: 'new', assigneeId: null, assignmentNote: null })
+        .where(eq(conversations.id, c.id))
       await outbox?.card(c.id)
     }
     await api.sendMessage(groupId, texts.leftReleased(operatorHandle(leaver), open.length)).catch(() => undefined)
@@ -83,7 +86,7 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
     .returning()
 
   for (const c of open) {
-    await assignConversation(db, c.id, successor!.id)
+    await assignConversation(db, c.id, successor!.id, texts.handedOverNote(operatorHandle(leaver)))
     await outbox?.card(c.id)
     const dm = await takenMessage(db, config, c.id, texts.inheritedDmIntro(operatorHandle(leaver), c.number))
     await api

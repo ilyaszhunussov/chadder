@@ -90,3 +90,14 @@ describe('finished cards and links (FR-17, FR-18)', () => {
     expect(renderCard({ ...base, previousNumber: 141 }).text.split('\n')[1]).toBe('↩️ Previous chat: #141')
   })
 })
+
+describe('how a taken chat was assigned', () => {
+  it('shows the note under the header while taken', () => {
+    const card = renderCard({ ...base, status: 'taken', assignee: '@owner', assignmentNote: 'Handed over from @anna (left the group)' })
+    expect(card.text.split('\n').slice(0, 2)).toEqual([
+      '<b>💬 Chat #142 · Already taken by @owner</b>',
+      '↪️ Handed over from @anna (left the group)',
+    ])
+    expect(renderCard({ ...base, status: 'new', assignmentNote: 'Assigned by @x' }).text).not.toContain('↪️')
+  })
+})

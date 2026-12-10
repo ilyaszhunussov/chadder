@@ -99,6 +99,9 @@ export const conversations = pgTable(
       { onDelete: 'set null' },
     ),
     tgCardMessageId: tgId('tg_card_message_id'),
+    // How the current assignee got the chat, shown on the card: "Assigned by @admin",
+    // "Handed over from @anna (left the group)". Empty when they took it themselves.
+    assignmentNote: text('assignment_note'),
     pageUrl: text('page_url'),
     createdAt: createdAt(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),

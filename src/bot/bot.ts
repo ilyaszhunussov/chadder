@@ -462,7 +462,7 @@ export function createBot({
         }
         if (assignee?.id === target.id) return void (await alert(ctx, texts.alreadyAssignedTo(operatorHandle(target))))
 
-        const assigned = await assignConversation(db, conversation.id, target.id)
+        const assigned = await assignConversation(db, conversation.id, target.id, texts.assignedByNote(handleOf(ctx.from)))
         if (!assigned) return void (await alert(ctx, texts.chatFinished))
         await refreshCard(conversation.id)
         await tryTo(() => ctx.editMessageText(texts.assignDone(conversation.number, operatorHandle(target))))

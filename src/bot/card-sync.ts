@@ -68,6 +68,7 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
       ? (conversation.finishedAt.getTime() - conversation.createdAt.getTime()) / 60_000
       : null,
     previousNumber,
+    assignmentNote: conversation.assignmentNote,
   })
   const options = { parse_mode: 'HTML' as const, reply_markup: card.reply_markup }
 

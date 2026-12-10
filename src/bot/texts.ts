@@ -65,6 +65,10 @@ export const texts = {
   watchStopped: (n: number) => `Stopped watching chat #${n}.`,
   watchEndedByFinish: (n: number) => `✅ Chat #${n} finished. Watching stopped.`,
   notWatching: 'You are not watching this chat.',
+  // Shown on a taken card: how the assignee got the chat
+  assignedByNote: (admin: string) => `Assigned by ${admin}`,
+  handedOverNote: (from: string) => `Handed over from ${from} (left the group)`,
+
   // Edge cases (FR-19, FR-20)
   leftReassigned: (who: string, count: number, to: string) =>
     `${who} left the group. ${count} open ${count === 1 ? 'chat was' : 'chats were'} reassigned to ${to}.`,

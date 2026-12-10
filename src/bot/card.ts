@@ -17,6 +17,8 @@ export interface CardData {
   finishedBy?: 'operator' | 'visitor' | null
   /** Minutes from the first message to the end. */
   durationMinutes?: number | null
+  /** How the assignee got the chat, e.g. "Assigned by @admin". */
+  assignmentNote?: string | null
   /** FR-18: the visitor's previous conversation. */
   previousNumber?: number | null
 }
@@ -65,6 +67,7 @@ export function renderCard(card: CardData): RenderedCard {
   const lines: string[] = [`<b>${header(card)}</b>`]
   // The counter follows new messages only while nobody has the conversation (FR-12).
   if (card.status === 'new' && card.messageCount > 1) lines.push(`💬 ${card.messageCount} messages`)
+  if (card.status === 'taken' && card.assignmentNote) lines.push(`↪️ ${escapeHtml(card.assignmentNote)}`)
   if (card.previousNumber != null) lines.push(`↩️ Previous chat: #${card.previousNumber}`)
   lines.push('')
   for (const field of card.fields) lines.push(`${escapeHtml(field.label)}: ${escapeHtml(field.value)}`)

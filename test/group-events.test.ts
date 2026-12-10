@@ -106,7 +106,9 @@ describe('SC-8 / FR-19: an operator leaves the group', () => {
     for (const c of [c1, c2]) expect(await load(c.id)).toMatchObject({ status: 'taken', assigneeId: ownerOp.id })
     expect(tg.sent(GROUP).at(-1)).toBe('@anna left the group. 2 open chats were reassigned to @owner.')
     expect(tg.sent(owner.id).filter((t) => t.includes('left the group, so chat #'))).toHaveLength(2)
-    expect(tg.messages.get(`${GROUP}:${(await load(c1.id)).tgCardMessageId}`)!.text).toContain('Already taken by @owner')
+    const card = tg.messages.get(`${GROUP}:${(await load(c1.id)).tgCardMessageId}`)!.text
+    expect(card).toContain('Already taken by @owner')
+    expect(card).toContain('↪️ Handed over from @anna (left the group)')
     expect((await operatorOf(anna))!.leftGroupAt).not.toBeNull()
   })
 
