@@ -34,7 +34,7 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 
 | Command | What it does |
 | --- | --- |
-| `docker compose up` | Run PostgreSQL and Chadder with the example config and a dev-only secret; http://localhost:3000/health |
+| `docker compose up` | Run PostgreSQL, Chadder (dev config `chadder.config.dev.yaml`, dev-only secret) and the test website; http://localhost:3000/health, http://localhost:4000 |
 | `docker compose up -d postgres` | Run only PostgreSQL, for local dev and tests |
 | `npm run dev` | Run the server with reload (needs `DATABASE_URL`) |
 | `npm test` | Run all tests; each run creates a fresh `chadder_test` database next to `DATABASE_URL` (default `postgres://chadder:chadder@localhost:5432/chadder`) |
@@ -75,4 +75,5 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config, identity tokens and an inline `Outbox`; `test/fake-telegram.ts` stands in for the Telegram Bot API (records calls, delivers updates through the webhook, serves files for downloads).
 - `specs/`: specification and contracts.
 
-Planned: `examples/test-site/` (task 12).
+- `examples/test-site/server.mjs`: a fictional website without dependencies: log in as a test user, the widget loads, and `POST /chadder/identity-token` signs tokens with plain `node:crypto` (task 12). Needs `CHADDER_SITE_KEY` in `.env`.
+- `chadder.config.dev.yaml`: config for docker compose (allows the test website's origin); `chadder.config.example.yaml` is the documented example.

@@ -1,0 +1,25 @@
+# Config for local development with docker compose: the test website runs at
+# http://localhost:4000 (examples/test-site). All values are fictional.
+
+identity:
+  mode: token
+
+card:
+  fields:
+    - { claim: name, label: Name }
+    - { claim: preferred_username, label: Username }
+    - { claim: meta.companyName, label: Company }
+    - { claim: meta.companyId, label: Company ID }
+    - { claim: email, label: Email }
+    - { claim: phone_number, label: Phone }
+
+widget:
+  defaultLocale: en
+  position: right
+  color: "#2563eb"
+  greeting: "Hi! How can we help?"
+  privacyPolicyUrl: https://example.com/privacy
+  allowedOrigins: [http://localhost:4000, http://127.0.0.1:4000]
+
+storage:
+  files: postgres

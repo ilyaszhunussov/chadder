@@ -28,12 +28,28 @@ services:
       # Development-only secret. Real deployments set their own in .env.
       CHADDER_IDENTITY_SECRET: dev-only-secret-change-me-0123456789
     volumes:
-      - ./chadder.config.example.yaml:/app/chadder.config.yaml:ro
+      - ./chadder.config.dev.yaml:/app/chadder.config.yaml:ro
     ports:
       - "3000:3000"
     depends_on:
       postgres:
         condition: service_healthy
+
+  # A fictional website with the widget, for trying Chadder end to end (task 12).
+  # Open http://localhost:4000. Needs CHADDER_SITE_KEY in .env (the pk_… from Chadder's log).
+  test-site:
+    image: node:22-alpine
+    working_dir: /site
+    command: ["node", "server.mjs"]
+    volumes:
+      - ./examples/test-site:/site:ro
+    environment:
+      PORT: "4000"
+      CHADDER_URL: http://localhost:3000
+      CHADDER_SITE_KEY: ${CHADDER_SITE_KEY:-}
+      CHADDER_IDENTITY_SECRET: dev-only-secret-change-me-0123456789
+    ports:
+      - "4000:4000"
 
 volumes:
   pgdata:
