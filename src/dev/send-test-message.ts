@@ -2,6 +2,7 @@
 // seen in Telegram before the widget exists. Usage (inside docker compose):
 //   docker compose exec chadder node dist/dev/send-test-message.js "Hello!" [visitor-id] [--file]
 // With --file, a small fictional invoice.pdf is attached.
+// With --name "Marco Rossi", the visitor has that name (default: Jane Doe).
 // With --end, the visitor presses "End chat" instead of sending a message:
 //   docker compose exec chadder node dist/dev/send-test-message.js --end [visitor-id]
 import { SignJWT } from 'jose'
@@ -12,7 +13,9 @@ import { ensureWorkspace } from '../workspace.js'
 const args = process.argv.slice(2)
 const withFile = args.includes('--file')
 const endChat = args.includes('--end')
-const positional = args.filter((a) => !a.startsWith('--'))
+const nameAt = args.indexOf('--name')
+const visitorName = nameAt >= 0 && args[nameAt + 1] ? args[nameAt + 1]! : 'Jane Doe'
+const positional = args.filter((a, i) => !a.startsWith('--') && !(nameAt >= 0 && i === nameAt + 1))
 const [text = 'Hi! I cannot upload my invoice. The Upload button does nothing.', visitorId = 'demo-visitor-1'] =
   endChat ? ['', positional[0] ?? 'demo-visitor-1'] : positional
 
@@ -24,9 +27,9 @@ await pool.end()
 
 const identityToken = await new SignJWT({
   sub: visitorId,
-  name: 'Jane Doe',
-  preferred_username: 'jane',
-  email: 'jane@acme.example',
+  name: visitorName,
+  preferred_username: visitorName.split(' ')[0]!.toLowerCase(),
+  email: `${visitorName.split(' ')[0]!.toLowerCase()}@acme.example`,
   phone_number: '+15550100',
   locale: 'en',
   meta: { companyName: 'Acme Inc.', companyId: 42 },
@@ -84,7 +87,7 @@ const sent = await fetch(`${base}/api/widget/messages`, {
 // Print the conversation as the visitor sees it, so operator replies are visible too.
 console.log(`Conversation #${sent.conversation.number} (${sent.conversation.status}):`)
 for (const m of sent.conversation.messages) {
-  const who = m.authorType === 'visitor' ? 'Jane' : m.authorType === 'operator' ? (m.operatorName ?? 'Operator') : 'System'
+  const who = m.authorType === 'visitor' ? visitorName.split(' ')[0] : m.authorType === 'operator' ? (m.operatorName ?? 'Operator') : 'System'
   const files = m.attachments.map((a) => `📎 ${a.filename}`)
   console.log(`  ${who}: ${[m.text ?? '', ...files].filter(Boolean).join(' ')}`)
 }
