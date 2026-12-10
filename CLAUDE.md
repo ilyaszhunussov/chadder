@@ -61,6 +61,8 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/config.ts`: loads and validates `chadder.config.yaml` + env (`loadConfig`); throws `ConfigError` with a list of problems.
 - `src/identity/token.ts`: verifies identity tokens (HS256, `aud: chadder`); `src/identity/card-fields.ts`: picks card lines from `card.fields`.
 - `src/workspace.ts`: creates the single workspace (siteKey, session secret) on first start.
+- `src/finish.ts`: finishing a conversation by the operator or the visitor (atomic, adds the closing system message, clears watchers and active chats).
+- `src/identity/visitor-name.ts`: the visitor's first name for labels.
 - `src/attachments.ts`: files (FR-16): storage in PostgreSQL, ownership checks, safe download rules (only common images inline).
 - `src/widget/`: widget REST API (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`).
 - `src/bot/`: Telegram bot (`bot.ts`: handlers and `/setup`; `membership.ts`: FR-24 check with a 5-minute cache; `webhook.ts`: webhook route; `texts.ts`: all bot texts; `card.ts`: card rendering; `card-sync.ts`: post or edit the card from database state; `assignment.ts`: atomic take, release and assign; `taken-message.ts`: the operator's private message with the start of the conversation; `relay.ts`: visitor → operator; `operator-messages.ts`: operator → visitor, reply routing and /switch; `workers.ts`: queue workers).
@@ -68,7 +70,7 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/dev/send-test-message.ts`: sends a message as a fictional visitor, for trying the bot before the widget exists.
 - `src/db/schema.ts`: Drizzle schema for the seven entities; `src/db/client.ts`: pool and migrator.
 - `drizzle/`: generated SQL migrations (committed).
-- `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config and identity tokens; `test/fake-telegram.ts` stands in for the Telegram Bot API (records calls, delivers updates through the webhook, serves files for downloads).
+- `test/`: Vitest tests against a real PostgreSQL; `test/helpers.ts` builds a test app, config, identity tokens and an inline `Outbox`; `test/fake-telegram.ts` stands in for the Telegram Bot API (records calls, delivers updates through the webhook, serves files for downloads).
 - `specs/`: specification and contracts.
 
 Planned: `widget/` (task 11), `examples/test-site/` (task 12).

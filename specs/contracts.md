@@ -21,7 +21,7 @@ The `visitorToken` is a JWT that Chadder signs with its own session secret (not 
 | `POST /api/widget/messages` | text (up to 4000 characters) and/or attachmentIds (up to 10 own, unused uploads) | `201` with message and conversation. If there is no open conversation, a new one is created |
 | `POST /api/widget/attachments` | One file up to 20 MB as `multipart/form-data` | `201` with `{ attachmentId, filename, mimeType, size }`; send it with `POST /messages` |
 | `GET /api/widget/attachments/:id` | visitorToken | The file, for the visitor who uploaded it or whose conversation it is in. JPEG, PNG, GIF and WebP are served inline; everything else as `application/octet-stream` download with `nosniff` |
-| `POST /api/widget/conversation/end` | visitorToken | Conversation ended by the visitor |
+| `POST /api/widget/conversation/end` | visitorToken | `200 { conversation: null }`: the open conversation is finished by the visitor (SC-6); `404 no_open_conversation` if there is none |
 
 ### Shapes
 
@@ -53,6 +53,8 @@ type Attachment = {
 
 `POST /session` returns `{ visitorToken, conversation: Conversation | null }`; `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
 
+When a conversation ends, Chadder adds a `system` message with the closing text from "Card and bot messages" in the spec. It is stored in English; the widget translates it in task 15 (FR-26).
+
 ### Error codes
 
 | Status | Code | When |
@@ -64,6 +66,7 @@ type Attachment = {
 | 403 | `origin_not_allowed` | Request from an origin not in `widget.allowedOrigins` |
 | 404 | `unknown_site` | siteKey does not match this instance |
 | 404 | `not_found` | File does not exist or is not the visitor's |
+| 404 | `no_open_conversation` | End chat without an open conversation |
 | 413 | `file_too_large` | Upload over 20 MB |
 
 ## Backend → widget (WebSocket `/api/widget/ws`)
@@ -101,6 +104,7 @@ Bot commands:
 | --- | --- | --- |
 | `/setup <code>` | Team group | Binds the group to this instance when `<code>` equals `SETUP_CODE`; replies with the siteKey and deletes the message with the code. Another group cannot take over a bound instance |
 | `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24) |
+| `/finish [n]` | Private chat | Finishes chat #n, or the active one (or the only one) when no number is given; assignee only (FR-17) |
 | `/switch [n]` | Private chat | Without a number: lists the operator's open chats as buttons. With a number: makes chat #n the active one (FR-15) |
 
 Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`; files arrive as photos (JPEG, PNG, WebP up to 10 MB) or documents with that label as the caption. Photos and documents the operator sends go to the visitor, with the caption as the text; other media (voice, video, stickers) get a note. An operator's text goes to the chat named in the message they reply to (`#142`), otherwise to their active chat; with exactly one open chat it goes there.
