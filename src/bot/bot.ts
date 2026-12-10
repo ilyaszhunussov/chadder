@@ -1,7 +1,7 @@
 // Telegram bot (work plan task 4): binding the team group with /setup, the membership
 // check (FR-24) and operator registration on /start. Runs in webhook mode.
 import { createHmac } from 'node:crypto'
-import { Bot, BotError, type Context } from 'grammy'
+import { Bot, BotError, InputFile, type Context } from 'grammy'
 import { and, asc, eq, exists, isNull } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
@@ -26,6 +26,8 @@ import {
   resolveTarget,
   setActiveChat,
 } from './operator-messages.js'
+import { historyPage, packTranscript, periodPicker, transcriptText, type Period } from './history.js'
+import { isWatching, notifyWatchers, unwatch, watch, watcherChats } from './watchers.js'
 import { takenMessage } from './taken-message.js'
 import { texts } from './texts.js'
 
@@ -83,21 +85,46 @@ export function createBot({
   }
 
   /** Why a reply to chat #n was not sent: it is finished, or someone else has it now. */
-  const whyNotSent = async (n: number) => {
+  const whyNotSent = async (n: number, me: { id: string }) => {
     const found = await findConversation(db, workspaceId, n)
-    return found?.conversation.status === 'finished' ? texts.chatAlreadyFinished(n) : texts.notYourChatToReply(n)
+    if (found?.conversation.status === 'finished') return texts.chatAlreadyFinished(n)
+    if (found?.assignee && (await isWatching(db, found.conversation.id, me.id))) {
+      return texts.onlyWatching(n, operatorHandle(found.assignee))
+    }
+    return texts.notYourChatToReply(n)
+  }
+
+  /** FR-25: a copy of an operator's message for everyone watching the conversation. */
+  const copyToWatchers = async (conversationId: string, number: number, author: string, body: string) =>
+    notifyWatchers(db, outbox, conversationId, texts.watchCopy(number, author, body))
+
+  /** FR-23: the transcript as up to five messages, or as a .txt file. */
+  const sendTranscript = async (chatId: number, conversationId: string) => {
+    const { number, text } = await transcriptText(db, conversationId)
+    const packed = packTranscript(number, text)
+    if (packed.kind === 'file') {
+      await bot.api.sendDocument(chatId, new InputFile(Buffer.from(packed.text, 'utf8'), packed.filename), {
+        caption: texts.historyFileCaption(number),
+      })
+    } else {
+      for (const chunk of packed.chunks) await bot.api.sendMessage(chatId, chunk)
+    }
   }
 
   /** FR-17: the assignee finishes a conversation; the card and the visitor are updated. */
   const finishAsOperator = async (conversationId: string, from: { id: number; first_name: string }) => {
     const me = await findOperator(db, workspaceId, from.id)
     if (!me) return undefined
+    const watching = await watcherChats(db, conversationId)
     const finished = await finishConversation(db, conversationId, {
       by: 'operator',
       operatorId: me.id,
       operatorFirstName: from.first_name,
     })
-    if (finished) await outbox?.card(conversationId)
+    if (finished) {
+      await outbox?.card(conversationId)
+      for (const chatId of watching) await outbox?.notify(conversationId, chatId, texts.watchEndedByFinish(finished.number))
+    }
     return finished
   }
 
@@ -150,6 +177,12 @@ export function createBot({
 
   privateChat.command('start', (ctx) => ctx.reply(texts.welcome(ctx.from.first_name)))
 
+  // FR-22: history lives in the private chat only.
+  privateChat.command('history', async (ctx) => {
+    const picker = periodPicker()
+    await ctx.reply(picker.text, { reply_markup: picker.reply_markup })
+  })
+
   // FR-15: /switch picks the conversation plain messages go to; "/switch 142" picks directly.
   privateChat.command('switch', async (ctx) => {
     const me = (await findOperator(db, workspaceId, ctx.from.id))!
@@ -198,7 +231,7 @@ export function createBot({
     const target = await resolveTarget(db, me, replied)
     if (!target.ok) {
       if (target.reason === 'not_yours' && replied !== undefined) {
-        return void (await ctx.reply(await whyNotSent(replied)))
+        return void (await ctx.reply(await whyNotSent(replied, me)))
       }
       const open = await myOpenChats(db, me.id)
       return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
@@ -209,6 +242,7 @@ export function createBot({
       text: ctx.message.text,
       tgMessageId: ctx.message.message_id,
     })
+    await copyToWatchers(target.chat.id, target.chat.number, operatorHandle(me), ctx.message.text)
   })
 
   // FR-16: photos and files from the operator go to the visitor; the caption is the text.
@@ -218,7 +252,7 @@ export function createBot({
     const target = await resolveTarget(db, me, replied)
     if (!target.ok) {
       if (target.reason === 'not_yours' && replied !== undefined) {
-        return void (await ctx.reply(await whyNotSent(replied)))
+        return void (await ctx.reply(await whyNotSent(replied, me)))
       }
       const open = await myOpenChats(db, me.id)
       return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
@@ -245,12 +279,14 @@ export function createBot({
       text: ctx.message.caption ?? null,
       tgMessageId: ctx.message.message_id,
     })
-    await saveAttachment(db, {
+    const saved = await saveAttachment(db, {
       filename: photo ? `photo-${ctx.message.message_id}.jpg` : cleanFilename(doc!.file_name),
       mimeType: photo ? 'image/jpeg' : cleanMimeType(doc!.mime_type),
       data,
       messageId: message.id,
     })
+    const body = [ctx.message.caption ?? '', `📎 ${saved.filename}`].filter(Boolean).join(' ')
+    await copyToWatchers(target.chat.id, target.chat.number, operatorHandle(me), body)
   })
 
   privateChat.on('message', (ctx) => ctx.reply(texts.unsupportedMedia))
@@ -313,6 +349,19 @@ export function createBot({
       return void (await alert(ctx, texts.notMember))
     }
     const groupId = ws.tgGroupId
+
+    // FR-22: history pages (period and page, no conversation involved).
+    const historyMatch = /^history:(today|7d|30d|all):(\d+)$/.exec(ctx.callbackQuery.data)
+    if (historyMatch) {
+      const page = await historyPage(db, workspaceId, historyMatch[1] as Period, Number(historyMatch[2]))
+      let edited = false
+      await tryTo(async () => {
+        await ctx.editMessageText(page.text, { reply_markup: page.reply_markup })
+        edited = true
+      })
+      if (!edited) await sendPrivately(ctx.from.id, page.text, { reply_markup: page.reply_markup })
+      return void (await ctx.answerCallbackQuery())
+    }
 
     const match = /^([a-z_]+):(\d+)(?::(\d+))?$/.exec(ctx.callbackQuery.data)
     if (!match) return void (await ctx.answerCallbackQuery())
@@ -402,7 +451,7 @@ export function createBot({
         await refreshCard(conversation.id)
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
         await ctx.answerCallbackQuery({ text: texts.releasedToast })
-        await ctx.reply(texts.released(conversation.number))
+        await sendPrivately(ctx.from.id, texts.released(conversation.number))
         return
       }
 
@@ -421,12 +470,43 @@ export function createBot({
         if (!finished) return void (await alert(ctx, texts.notYours))
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
         await ctx.answerCallbackQuery()
-        await ctx.reply(texts.finishedDm(conversation.number))
+        await sendPrivately(ctx.from.id, texts.finishedDm(conversation.number))
         return
       }
 
-      case 'check': // Check chat: task 9
-        return void (await ctx.answerCallbackQuery({ text: texts.comingSoon, show_alert: true }))
+      case 'history_open': {
+        await ctx.answerCallbackQuery()
+        await sendTranscript(ctx.from.id, conversation.id)
+        return
+      }
+
+      case 'check': {
+        if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
+        if (!assignee) return void (await alert(ctx, texts.notTakenYet))
+        const me = await findOperator(db, workspaceId, ctx.from.id)
+        if (!me) return void (await alert(ctx, texts.startBotFirst))
+        if (assignee.id === me.id) return void (await alert(ctx, texts.alreadyYours))
+        if (!(await watch(db, conversation.id, me.id))) {
+          return void (await alert(ctx, texts.alreadyWatching(conversation.number)))
+        }
+        await ctx.answerCallbackQuery()
+        await sendPrivately(ctx.from.id, texts.watchStarted(conversation.number, operatorHandle(assignee)), {
+          reply_markup: {
+            inline_keyboard: [[{ text: '🙈 Stop watching', callback_data: `unwatch:${conversation.number}` }]],
+          },
+        })
+        await tryTo(() => sendTranscript(ctx.from.id, conversation.id))
+        return
+      }
+
+      case 'unwatch': {
+        const me = await findOperator(db, workspaceId, ctx.from.id)
+        if (!me || !(await unwatch(db, conversation.id, me.id))) return void (await alert(ctx, texts.notWatching))
+        await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
+        await ctx.answerCallbackQuery()
+        await sendPrivately(ctx.from.id, texts.watchStopped(conversation.number))
+        return
+      }
 
       default:
         return void (await ctx.answerCallbackQuery())

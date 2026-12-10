@@ -42,7 +42,6 @@ export const texts = {
   released: (n: number) => `↩️ You released chat #${n}. It is back in the team group for anyone to take.`,
   releasedToast: 'Released',
   messagesSoFar: 'Messages so far:',
-  comingSoon: 'This button starts working in a later version.',
 
   // Messaging in the private chat (FR-15)
   noActiveChat:
@@ -55,6 +54,17 @@ export const texts = {
   finishedDm: (n: number) => `✅ Chat #${n} finished.`,
   chatAlreadyFinished: (n: number) => `Chat #${n} is already finished, so this message was not sent.`,
   finishWhich: 'You have several open chats. Use /finish <number>, or the Finish button under the chat.',
+  // History (FR-22) and Check chat (FR-25)
+  historyFileCaption: (n: number) => `📜 Chat #${n}: the full transcript is long, so here it is as a file.`,
+  watchStarted: (n: number, assignee: string) =>
+    `👀 You're watching chat #${n} (taken by ${assignee}). New messages will appear here.`,
+  alreadyWatching: (n: number) => `You are already watching chat #${n}.`,
+  notTakenYet: 'Nobody has taken this chat yet. Take it instead.',
+  watchCopy: (n: number, author: string, body: string) => `👀 #${n} · ${author}: ${body}`,
+  onlyWatching: (n: number, assignee: string) => `You're only watching #${n} — only ${assignee} can reply.`,
+  watchStopped: (n: number) => `Stopped watching chat #${n}.`,
+  watchEndedByFinish: (n: number) => `✅ Chat #${n} finished. Watching stopped.`,
+  notWatching: 'You are not watching this chat.',
   unsupportedMedia: 'I can pass on text, photos and files. Please send it as one of those.',
   fileTooLarge: 'Files can be up to 20 MB. Please send a smaller file.',
   fileFailed: 'I could not get this file from Telegram. Please try sending it again.',

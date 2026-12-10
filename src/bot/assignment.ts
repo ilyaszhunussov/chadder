@@ -1,7 +1,7 @@
 // Who owns a conversation: Take chat, Release and Assign (FR-10, FR-13, FR-14, FR-17).
 import { and, eq, isNull, ne } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
-import { conversations, operators } from '../db/schema.js'
+import { conversations, operators, watchers } from '../db/schema.js'
 
 export type Conversation = typeof conversations.$inferSelect
 export type Operator = typeof operators.$inferSelect
@@ -78,7 +78,10 @@ export async function releaseConversation(db: Db, conversationId: string, operat
   return released
 }
 
-/** The conversation an operator's plain replies go to (FR-15, /switch in task 7). */
+/** The conversation an operator's plain replies go to (FR-15). The new owner stops watching it. */
 async function setActive(db: Db, operatorId: string, conversationId: string) {
   await db.update(operators).set({ activeConversationId: conversationId }).where(eq(operators.id, operatorId))
+  await db
+    .delete(watchers)
+    .where(and(eq(watchers.conversationId, conversationId), eq(watchers.operatorId, operatorId)))
 }

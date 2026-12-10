@@ -253,7 +253,7 @@ How the visitor is identified is described in "Visitor identification"; what the
 
 ### History and watching
 
-- **FR-22.** History is a section of the bot's DM (menu button and /history command); it does not exist in the team chat. The period is chosen with Today, 7 days, 30 days and All time buttons; there are no other filters. Conversations are listed 10 per page, newest first, including those from before the bot was removed. Tapping a conversation sends its transcript.
+- **FR-22.** History is a section of the bot's DM (menu button and /history command); it does not exist in the team chat. The period is chosen with Today, 7 days, 30 days and All time buttons; there are no other filters. Periods are calendar days in the server's time zone (`TZ`, UTC by default): Today starts at midnight, 7 days are today and the six days before. Conversations are listed 10 per page, newest first, including those from before the bot was removed. Tapping a conversation sends its transcript.
 - **FR-23.** A transcript longer than 4096 characters is split into several messages. If there would be more than five, the bot sends a .txt file.
 - **FR-24.** Only members of the team chat can use the bot. Membership is checked with `getChatMember` on every action (cached for 5 minutes).
 - **FR-25.** "Check chat" on a taken conversation starts watching: the bot sends the presser the transcript and then copies of every new message in the conversation. The watcher cannot reply to the visitor. Watching ends with "Stop watching" or when the conversation ends. The assignee does not see the watchers.
@@ -371,6 +371,7 @@ On first start Chadder creates its workspace and generates two values, both stor
 | `TELEGRAM_BOT_TOKEN` | Bot token from @BotFather |
 | `CHADDER_IDENTITY_SECRET` | Shared secret for signing identity tokens |
 | `SETUP_CODE` | Code for binding the bot to the team group with /setup (at least 6 characters) |
+| `TZ` | Time zone for History periods and transcript times, e.g. `Europe/Zurich` (default UTC) |
 | `PUBLIC_URL` | Public HTTPS address of the instance; the Telegram webhook is registered at `PUBLIC_URL/api/telegram/webhook` on startup |
 | `DATABASE_URL` | PostgreSQL connection |
 | `S3_*` | Only when `storage.files: s3` |

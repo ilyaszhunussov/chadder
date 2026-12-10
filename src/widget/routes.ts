@@ -14,12 +14,19 @@ import {
 } from '../attachments.js'
 import type { Config } from '../config.js'
 import { finishConversation } from '../finish.js'
+import { notifyWatchers, watcherChats } from '../bot/watchers.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
 import type { Db } from '../db/client.js'
 import { verifyIdentityToken } from '../identity/token.js'
 import type { Outbox } from '../queue.js'
 import type { Workspace } from '../workspace.js'
-import { addVisitorMessage, findOpenConversation, getOpenConversationView, upsertVisitor } from './conversations.js'
+import {
+  addVisitorMessage,
+  findOpenConversation,
+  getOpenConversationView,
+  upsertVisitor,
+  visitorAttributes,
+} from './conversations.js'
 import { issueVisitorToken, verifyVisitorToken, type VisitorSession } from './visitor-token.js'
 
 export const MAX_MESSAGE_LENGTH = 4000
@@ -138,7 +145,19 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
         result.conversation.status === 'new'
           ? outbox.card(conversationId)
           : outbox.relay(conversationId, result.message.id)
-      await job.catch((e: Error) => {
+      // FR-25: watchers get a copy of every new message.
+      const body = [result.message.text ?? '', ...result.message.attachments.map((a) => `📎 ${a.filename}`)]
+        .filter(Boolean)
+        .join(' ')
+      const copy = visitorAttributes(db, session.visitorId).then((attributes) =>
+        notifyWatchers(
+          db,
+          outbox,
+          conversationId,
+          `👀 #${result.conversation.number} · ${visitorFirstName(attributes)}: ${body}`,
+        ),
+      )
+      await Promise.all([job, copy]).catch((e: Error) => {
         request.log.error({ conversationId, err: e.name }, 'telegram enqueue failed')
       })
     }
@@ -199,6 +218,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     const open = await findOpenConversation(db, session.visitorId)
     if (!open) return sendError(reply, 404, 'no_open_conversation', 'There is no open conversation to end')
 
+    const watching = await watcherChats(db, open.conversation.id)
     const finished = await finishConversation(db, open.conversation.id, { by: 'visitor' })
     if (!finished) return sendError(reply, 404, 'no_open_conversation', 'There is no open conversation to end')
     request.log.info({ conversationId: finished.id }, 'conversation ended by visitor')
@@ -209,6 +229,9 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
         if (open.assigneeTgUserId) {
           const name = visitorFirstName(open.visitorAttributes)
           await outbox.notify(finished.id, open.assigneeTgUserId, `🔚 ${name} ended chat #${finished.number}.`)
+        }
+        for (const chatId of watching) {
+          await outbox.notify(finished.id, chatId, `✅ Chat #${finished.number} finished. Watching stopped.`)
         }
       }
       await tell().catch((e: Error) => request.log.error({ conversationId: finished.id, err: e.name }, 'telegram enqueue failed'))

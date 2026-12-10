@@ -53,6 +53,11 @@ async function findOpen(db: Db | Tx, visitorId: string): Promise<Conversation | 
   return open
 }
 
+export async function visitorAttributes(db: Db, visitorId: string): Promise<Record<string, unknown>> {
+  const [row] = await db.select({ attributes: visitors.attributes }).from(visitors).where(eq(visitors.id, visitorId))
+  return row?.attributes ?? {}
+}
+
 /** The open conversation with what is needed to notify its assignee. */
 export async function findOpenConversation(db: Db, visitorId: string) {
   const [row] = await db

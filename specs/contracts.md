@@ -104,8 +104,11 @@ Bot commands:
 | --- | --- | --- |
 | `/setup <code>` | Team group | Binds the group to this instance when `<code>` equals `SETUP_CODE`; replies with the siteKey and deletes the message with the code. Another group cannot take over a bound instance |
 | `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24) |
+| `/history` | Private chat | Period picker for History (FR-22); also in the bot's menu |
 | `/finish [n]` | Private chat | Finishes chat #n, or the active one (or the only one) when no number is given; assignee only (FR-17) |
 | `/switch [n]` | Private chat | Without a number: lists the operator's open chats as buttons. With a number: makes chat #n the active one (FR-15) |
+
+Watchers (Check chat, FR-25) get copies as `👀 #142 · Jane: <text>` and `👀 #142 · @anna: <text>`; replying to them is refused. History pages edit the message in place; a transcript is plain text, split into up to five messages of 4096 characters, otherwise sent as `chat-<n>.txt`.
 
 Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`; files arrive as photos (JPEG, PNG, WebP up to 10 MB) or documents with that label as the caption. Photos and documents the operator sends go to the visitor, with the caption as the text; other media (voice, video, stickers) get a note. An operator's text goes to the chat named in the message they reply to (`#142`), otherwise to their active chat; with exactly one open chat it goes there.
 

@@ -40,6 +40,17 @@ if (config.env.telegramBotToken) {
     outbox,
   })
   await bot.init()
+  // The bot's menu button in private chats (FR-22: History is reachable from the menu).
+  await bot.api
+    .setMyCommands(
+      [
+        { command: 'history', description: 'Browse past chats' },
+        { command: 'switch', description: 'Choose the chat your replies go to' },
+        { command: 'finish', description: 'Finish the current chat' },
+      ],
+      { scope: { type: 'all_private_chats' } },
+    )
+    .catch(() => undefined)
   telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret) }
   await startWorkers(boss, { db, api: bot.api, config })
 }
