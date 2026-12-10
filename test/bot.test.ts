@@ -140,7 +140,7 @@ describe('group upgraded to a supergroup', () => {
     const upgraded = -100_999
     await send(tg.groupMessage(GROUP, owner, '', { text: undefined, migrate_to_chat_id: upgraded }))
     expect(await groupOf()).toBe(upgraded)
-    await db.update(workspaces).set({ tgGroupId: GROUP }).where(eq(workspaces.id, workspace.id))
+    await db.update(workspaces).set({ tgGroupId: GROUP, botInGroup: true }).where(eq(workspaces.id, workspace.id))
   })
 })
 

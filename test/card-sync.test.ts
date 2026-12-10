@@ -64,7 +64,7 @@ const cardIdOf = async (conversationId: string) =>
 
 beforeAll(async () => {
   ;({ db, workspace } = await testDb())
-  await db.update(workspaces).set({ tgGroupId: GROUP }).where(eq(workspaces.id, workspace.id))
+  await db.update(workspaces).set({ tgGroupId: GROUP, botInGroup: true }).where(eq(workspaces.id, workspace.id))
   bot = new Bot(BOT_TOKEN, { botInfo: BOT_INFO })
   tg = new FakeTelegram()
   tg.attach(bot)
@@ -152,7 +152,7 @@ describe('syncCard: one card per conversation, edited in place', () => {
     try {
       expect(await syncCard(deps(), id)).toBe('skipped')
     } finally {
-      await db.update(workspaces).set({ tgGroupId: GROUP }).where(eq(workspaces.id, workspace.id))
+      await db.update(workspaces).set({ tgGroupId: GROUP, botInGroup: true }).where(eq(workspaces.id, workspace.id))
     }
   })
 })

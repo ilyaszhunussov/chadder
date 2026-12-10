@@ -82,6 +82,11 @@ export class FakeTelegram {
         } as never)
         return { ok: true, result: { message_id, date: Math.floor(Date.now() / 1000), chat: { id: p.chat_id } } }
       }
+      case 'getChatAdministrators':
+        return {
+          ok: true,
+          result: this.admins.map((a) => ({ status: a.status, user: { is_bot: false, ...a.user } })),
+        }
       case 'getFile': {
         const file = this.files.get(p.file_id as string)
         if (!file) return { ok: false, error_code: 400, description: 'Bad Request: invalid file_id' }
@@ -172,8 +177,39 @@ export class FakeTelegram {
   }
 
   /** The text of the last alert/toast shown for a button press. */
-  lastAnswer(): { text?: string; show_alert?: boolean } | undefined {
-    return this.callsOf('answerCallbackQuery').at(-1)?.payload as { text?: string; show_alert?: boolean } | undefined
+  lastAnswer(): { text?: string; show_alert?: boolean; url?: string } | undefined {
+    return this.callsOf('answerCallbackQuery').at(-1)?.payload as
+      | { text?: string; show_alert?: boolean; url?: string }
+      | undefined
+  }
+
+  /** Group admins returned by getChatAdministrators. */
+  admins: { user: TgUser & { is_bot?: boolean }; status: 'creator' | 'administrator' }[] = []
+
+  chatMember(groupId: number, user: TgUser, oldStatus: string, newStatus: string) {
+    const member = (status: string) => ({ status, user: { is_bot: false, ...user } })
+    return this.update({
+      chat_member: {
+        chat: { id: groupId, type: 'supergroup', title: 'Acme Support' },
+        from: { id: user.id, is_bot: false, first_name: user.first_name },
+        date: Math.floor(Date.now() / 1000),
+        old_chat_member: member(oldStatus),
+        new_chat_member: member(newStatus),
+      },
+    })
+  }
+
+  myChatMember(chatId: number, oldStatus: string, newStatus: string, type = 'supergroup') {
+    const bot = { id: 123456, is_bot: true, first_name: 'Chadder Test', username: 'chadder_test_bot' }
+    return this.update({
+      my_chat_member: {
+        chat: { id: chatId, type, title: 'Acme Support' },
+        from: { id: 1, is_bot: false, first_name: 'Ilyas' },
+        date: Math.floor(Date.now() / 1000),
+        old_chat_member: { status: oldStatus, user: bot },
+        new_chat_member: { status: newStatus, user: bot },
+      },
+    })
   }
 
   /** The last message the bot sent to a chat, with its id. */

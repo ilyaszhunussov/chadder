@@ -26,6 +26,7 @@ import {
   resolveTarget,
   setActiveChat,
 } from './operator-messages.js'
+import { botRemoved, botReturned, isInChat, memberJoined, memberLeft } from './group-events.js'
 import { historyPage, packTranscript, periodPicker, transcriptText, type Period } from './history.js'
 import { isWatching, notifyWatchers, unwatch, watch, watcherChats } from './watchers.js'
 import { takenMessage } from './taken-message.js'
@@ -157,6 +158,37 @@ export function createBot({
       .update(workspaces)
       .set({ tgGroupId: ctx.message.migrate_to_chat_id })
       .where(eq(workspaces.tgGroupId, ctx.chat.id))
+  })
+
+  // --- Membership changes (FR-19, FR-20) -------------------------------------------
+
+  const groupDeps = () => ({ db, api: bot.api, config, workspaceId, membership, outbox })
+
+  // Someone joined or left the team group. Telegram sends these only when the bot is an admin.
+  handlers.on('chat_member', async (ctx) => {
+    const ws = await loadWorkspace()
+    const update = ctx.chatMember
+    if (ws.tgGroupId !== update.chat.id || update.new_chat_member.user.is_bot) return
+    const userId = update.new_chat_member.user.id
+    const wasIn = isInChat(update.old_chat_member)
+    const isIn = isInChat(update.new_chat_member)
+    if (wasIn && !isIn) await memberLeft(groupDeps(), update.chat.id, userId)
+    if (!wasIn && isIn) await memberJoined(groupDeps(), update.chat.id, userId)
+  })
+
+  // The bot itself was added to or removed from a chat.
+  handlers.on('my_chat_member', async (ctx) => {
+    const update = ctx.myChatMember
+    if (update.chat.type !== 'group' && update.chat.type !== 'supergroup') return // e.g. a user blocked the bot
+    const ws = await loadWorkspace()
+    const wasIn = isInChat(update.old_chat_member)
+    const isIn = isInChat(update.new_chat_member)
+    if (ws.tgGroupId === update.chat.id) {
+      if (wasIn && !isIn) await botRemoved(groupDeps())
+      if (!wasIn && isIn) await botReturned(groupDeps(), update.chat.id)
+    } else if (ws.tgGroupId === null && !wasIn && isIn) {
+      await bot.api.sendMessage(update.chat.id, texts.addedNotSetUp).catch(() => undefined)
+    }
   })
 
   // --- Private chats: members only (FR-24) ---------------------------------------
@@ -326,6 +358,16 @@ export function createBot({
     }
   }
 
+  /**
+   * The bot cannot write to someone who never opened a private chat with it. Telegram lets a
+   * button press open the bot's chat directly, where the person only has to press Start.
+   */
+  const askToStart = async (ctx: Context) => {
+    const username = bot.botInfo.username
+    if (username) await ctx.answerCallbackQuery({ url: `https://t.me/${username}?start=team` })
+    else await alert(ctx, texts.startBotFirst)
+  }
+
   const isAdmin = async (groupId: number, userId: number) => {
     try {
       const m = await bot.api.getChatMember(groupId, userId)
@@ -374,7 +416,7 @@ export function createBot({
       case 'take': {
         if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
         const me = await findOperator(db, workspaceId, ctx.from.id)
-        if (!me) return void (await alert(ctx, texts.startBotFirst))
+        if (!me) return void (await askToStart(ctx))
         if (assignee) {
           return void (await alert(ctx, assignee.id === me.id ? texts.alreadyYours : texts.alreadyTaken(operatorHandle(assignee))))
         }
@@ -395,7 +437,7 @@ export function createBot({
       case 'assign': {
         if (!(await isAdmin(groupId, ctx.from.id))) return void (await alert(ctx, texts.onlyAdminsAssign))
         if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
-        if (!(await findOperator(db, workspaceId, ctx.from.id))) return void (await alert(ctx, texts.startBotFirst))
+        if (!(await findOperator(db, workspaceId, ctx.from.id))) return void (await askToStart(ctx))
         const team = await activeOperators(db, workspaceId)
         if (team.length === 0) return void (await alert(ctx, texts.noOperators))
         await sendPrivately(ctx.from.id, texts.assignPick(conversation.number), {
@@ -484,7 +526,7 @@ export function createBot({
         if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
         if (!assignee) return void (await alert(ctx, texts.notTakenYet))
         const me = await findOperator(db, workspaceId, ctx.from.id)
-        if (!me) return void (await alert(ctx, texts.startBotFirst))
+        if (!me) return void (await askToStart(ctx))
         if (assignee.id === me.id) return void (await alert(ctx, texts.alreadyYours))
         if (!(await watch(db, conversation.id, me.id))) {
           return void (await alert(ctx, texts.alreadyWatching(conversation.number)))

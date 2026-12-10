@@ -103,7 +103,7 @@ Bot commands:
 | Command | Where | What it does |
 | --- | --- | --- |
 | `/setup <code>` | Team group | Binds the group to this instance when `<code>` equals `SETUP_CODE`; replies with the siteKey and deletes the message with the code. Another group cannot take over a bound instance |
-| `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24) |
+| `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24). A member who presses a button before starting the bot is sent to `t.me/<bot>?start=team` instead of an error |
 | `/history` | Private chat | Period picker for History (FR-22); also in the bot's menu |
 | `/finish [n]` | Private chat | Finishes chat #n, or the active one (or the only one) when no number is given; assignee only (FR-17) |
 | `/switch [n]` | Private chat | Without a number: lists the operator's open chats as buttons. With a number: makes chat #n the active one (FR-15) |

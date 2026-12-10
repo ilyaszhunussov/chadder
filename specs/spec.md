@@ -247,8 +247,8 @@ How the visitor is identified is described in "Visitor identification"; what the
 
 ### Edge cases
 
-- **FR-19.** If an operator leaves or is removed from the group, their unfinished conversations go to the chat owner (or, if the owner is not a person, to the first admin from `getChatAdministrators`). The bot learns about it from the `chat_member` update, which requires the bot to be a group admin (SC-8).
-- **FR-20.** All conversations and messages are stored in Chadder's database; Telegram only displays them. If the bot is removed from the group (`my_chat_member` update), the widget keeps accepting messages. When the bot returns, it posts a summary and reposts the cards of unfinished conversations (SC-9).
+- **FR-19.** If an operator leaves or is removed from the group, their unfinished conversations go to the chat owner (or, if the owner is not a person, to the first admin from `getChatAdministrators`). The bot learns about it from the `chat_member` update, which requires the bot to be a group admin (SC-8). If there is no human admin at all, the conversations go back to the shared pool. The person who left stops watching; if they rejoin, they can take chats again.
+- **FR-20.** All conversations and messages are stored in Chadder's database; Telegram only displays them. If the bot is removed from the group (`my_chat_member` update), the widget keeps accepting messages and no cards are attempted. When the bot returns, it posts a summary and reposts the cards of unfinished conversations as new cards below it (SC-9).
 - **FR-21.** If Telegram is temporarily unavailable, messages are not lost: they wait in the send queue and are retried.
 
 ### History and watching

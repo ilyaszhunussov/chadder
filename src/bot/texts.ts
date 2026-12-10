@@ -65,6 +65,18 @@ export const texts = {
   watchStopped: (n: number) => `Stopped watching chat #${n}.`,
   watchEndedByFinish: (n: number) => `✅ Chat #${n} finished. Watching stopped.`,
   notWatching: 'You are not watching this chat.',
+  // Edge cases (FR-19, FR-20)
+  leftReassigned: (who: string, count: number, to: string) =>
+    `${who} left the group. ${count} open ${count === 1 ? 'chat was' : 'chats were'} reassigned to ${to}.`,
+  leftReleased: (who: string, count: number) =>
+    `${who} left the group. ${count} open ${count === 1 ? 'chat is' : 'chats are'} back in the pool for anyone to take.`,
+  inheritedDmIntro: (who: string, n: number) =>
+    `${who} left the group, so chat #${n} is yours now. Just reply here — the visitor sees your messages in the widget.`,
+  botBack: (open: number) =>
+    open === 0
+      ? "I'm back! There are no open chats. Full history: /history in our private chat."
+      : `I'm back! ${open} ${open === 1 ? 'chat is' : 'chats are'} still open — reposting ${open === 1 ? 'its card' : 'their cards'} below. Full history: /history in our private chat.`,
+  addedNotSetUp: 'Hi! To connect me to this group, send /setup <code> with SETUP_CODE from your .env.',
   unsupportedMedia: 'I can pass on text, photos and files. Please send it as one of those.',
   fileTooLarge: 'Files can be up to 20 MB. Please send a smaller file.',
   fileFailed: 'I could not get this file from Telegram. Please try sending it again.',

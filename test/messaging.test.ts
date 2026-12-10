@@ -81,7 +81,7 @@ const operatorOf = async (user: TgUser) =>
 
 beforeAll(async () => {
   ;({ db, workspace } = await testDb())
-  await db.update(workspaces).set({ tgGroupId: GROUP }).where(eq(workspaces.id, workspace.id))
+  await db.update(workspaces).set({ tgGroupId: GROUP, botInGroup: true }).where(eq(workspaces.id, workspace.id))
   tg = new FakeTelegram()
   ;({ bot } = createBot({
     token: BOT_TOKEN,

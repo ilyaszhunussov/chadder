@@ -26,6 +26,7 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
       conversation: conversations,
       visitor: visitors,
       groupId: workspaces.tgGroupId,
+      botInGroup: workspaces.botInGroup,
       assignee: operators,
       previousNumber: previous.number,
     })
@@ -36,10 +37,11 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
     .leftJoin(previous, eq(conversations.previousConversationId, previous.id))
     .where(eq(conversations.id, conversationId))
   if (!row) return 'skipped'
-  const { conversation, visitor, groupId, assignee, previousNumber } = row
+  const { conversation, visitor, groupId, botInGroup, assignee, previousNumber } = row
 
-  // No team group yet: the card is posted when the bot is set up (task 10 reposts open cards).
-  if (groupId === null) return 'skipped'
+  // No team group yet, or the bot was removed from it: the card is posted when the bot is
+  // set up or comes back (FR-20 reposts open cards).
+  if (groupId === null || !botInGroup) return 'skipped'
 
   const visitorMessages = and(eq(messages.conversationId, conversationId), eq(messages.authorType, 'visitor'))
   const [first] = await db

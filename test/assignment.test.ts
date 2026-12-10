@@ -59,7 +59,7 @@ const cardText = async (id: string) => {
 
 beforeAll(async () => {
   ;({ db, workspace } = await testDb())
-  await db.update(workspaces).set({ tgGroupId: GROUP }).where(eq(workspaces.id, workspace.id))
+  await db.update(workspaces).set({ tgGroupId: GROUP, botInGroup: true }).where(eq(workspaces.id, workspace.id))
   tg = new FakeTelegram()
   const created = createBot({
     token: BOT_TOKEN,
@@ -143,10 +143,11 @@ describe('SC-3 / FR-13: Take chat', () => {
     }
   })
 
-  it('a member who never started the bot is asked to press Start first', async () => {
+  it('a member who never started the bot is sent to the bot to press Start', async () => {
     const c = await newConversation()
     await press(bob, `take:${c.number}`)
-    expect(tg.lastAnswer()?.text).toMatch(/press Start first/)
+    // The button press opens the bot's private chat, where Bob only has to press Start.
+    expect(tg.lastAnswer()).toMatchObject({ url: 'https://t.me/chadder_test_bot?start=team' })
     expect((await load(c.id)).status).toBe('new')
   })
 
