@@ -40,7 +40,7 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 | `npm test` | Run all tests; each run creates a fresh `chadder_test` database next to `DATABASE_URL` (default `postgres://chadder:chadder@localhost:5432/chadder`) |
 | `npm run typecheck` | TypeScript check of `src/` and `test/` |
 | `npm run db:generate` | Generate a migration in `drizzle/` after changing `src/db/schema.ts` |
-| `docker compose exec chadder node dist/dev/send-test-message.js "Hello" [visitor-id]` | Send a message as a fictional visitor (needs the bot set up) |
+| `docker compose exec chadder node dist/dev/send-test-message.js "Hello" [visitor-id] [--file]` | Send a message as a fictional visitor (needs the bot set up); `--file` attaches a sample PDF; `--end [visitor-id]` presses End chat |
 
 To try the bot locally: create a test bot with @BotFather, put `TELEGRAM_BOT_TOKEN`, `SETUP_CODE` and `PUBLIC_URL` in `.env`, run `cloudflared tunnel --url http://localhost:3000` and use the https address it prints as `PUBLIC_URL`, then `docker compose up`.
 

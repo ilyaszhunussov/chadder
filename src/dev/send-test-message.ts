@@ -2,6 +2,8 @@
 // seen in Telegram before the widget exists. Usage (inside docker compose):
 //   docker compose exec chadder node dist/dev/send-test-message.js "Hello!" [visitor-id] [--file]
 // With --file, a small fictional invoice.pdf is attached.
+// With --end, the visitor presses "End chat" instead of sending a message:
+//   docker compose exec chadder node dist/dev/send-test-message.js --end [visitor-id]
 import { SignJWT } from 'jose'
 import { loadConfig } from '../config.js'
 import { createDb } from '../db/client.js'
@@ -9,9 +11,10 @@ import { ensureWorkspace } from '../workspace.js'
 
 const args = process.argv.slice(2)
 const withFile = args.includes('--file')
-const [text = 'Hi! I cannot upload my invoice. The Upload button does nothing.', visitorId = 'demo-visitor-1'] = args.filter(
-  (a) => a !== '--file',
-)
+const endChat = args.includes('--end')
+const positional = args.filter((a) => !a.startsWith('--'))
+const [text = 'Hi! I cannot upload my invoice. The Upload button does nothing.', visitorId = 'demo-visitor-1'] =
+  endChat ? ['', positional[0] ?? 'demo-visitor-1'] : positional
 
 const config = loadConfig()
 if (!config.env.identitySecret) throw new Error('CHADDER_IDENTITY_SECRET is not set')
@@ -42,6 +45,12 @@ const session = await fetch(`${base}/api/widget/session`, {
 }).then((r) => r.json() as Promise<{ visitorToken: string }>)
 
 const auth = { authorization: `Bearer ${session.visitorToken}` }
+
+if (endChat) {
+  const res = await fetch(`${base}/api/widget/conversation/end`, { method: 'POST', headers: auth })
+  console.log(res.ok ? 'Chat ended by the visitor.' : `Nothing to end (${res.status}).`)
+  process.exit(0)
+}
 const attachmentIds: string[] = []
 if (withFile) {
   const form = new FormData()
