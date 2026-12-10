@@ -41,6 +41,20 @@ const sent = await fetch(`${base}/api/widget/messages`, {
   method: 'POST',
   headers: { 'content-type': 'application/json', authorization: `Bearer ${session.visitorToken}` },
   body: JSON.stringify({ text }),
-}).then((r) => r.json() as Promise<{ conversation: { number: number; messages: unknown[] } }>)
+}).then(
+  (r) =>
+    r.json() as Promise<{
+      conversation: {
+        number: number
+        status: string
+        messages: { authorType: string; operatorName: string | null; text: string | null }[]
+      }
+    }>,
+)
 
-console.log(`Sent to conversation #${sent.conversation.number} (${sent.conversation.messages.length} messages)`)
+// Print the conversation as the visitor sees it, so operator replies are visible too.
+console.log(`Conversation #${sent.conversation.number} (${sent.conversation.status}):`)
+for (const m of sent.conversation.messages) {
+  const who = m.authorType === 'visitor' ? 'Jane' : m.authorType === 'operator' ? (m.operatorName ?? 'Operator') : 'System'
+  console.log(`  ${who}: ${m.text ?? ''}`)
+}
