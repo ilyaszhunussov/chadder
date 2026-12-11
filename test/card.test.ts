@@ -29,13 +29,38 @@ describe('conversation card (FR-9)', () => {
     )
   })
 
-  it('has Take chat and Assign buttons for the conversation (FR-10)', () => {
+  it('has Take chat and Assign buttons, and View chat while nobody has it (FR-10, FR-12)', () => {
     expect(renderCard(base).reply_markup.inline_keyboard).toEqual([
       [
         { text: '✋ Take chat', callback_data: 'take:142' },
         { text: '👥 Assign', callback_data: 'assign:142' },
       ],
+      [{ text: '👁 View chat', callback_data: 'view:142' }],
     ])
+    const taken = renderCard({ ...base, status: 'taken', assignee: '@ilyas' }).reply_markup.inline_keyboard
+    expect(taken.flat().map((b) => b.text)).toEqual(['👀 Check chat', '👥 Assign'])
+  })
+
+  it('a new card shows every visitor message as it comes in (FR-12)', () => {
+    const card = renderCard({ ...base, messageCount: 3, latestMessages: ['Hi!', 'I cannot upload', 'my invoice'] })
+    expect(card.text.split('\n').slice(-3)).toEqual(['💬 “Hi!”', '💬 “I cannot upload”', '💬 “my invoice”'])
+  })
+
+  it('with many messages the card shows the last five and how many came before', () => {
+    const latest = ['m4', 'm5', 'm6', 'm7', 'm8']
+    const card = renderCard({ ...base, messageCount: 8, latestMessages: latest })
+    expect(card.text.split('\n').slice(-6)).toEqual(['… 3 earlier messages', ...latest.map((m) => `💬 “${m}”`)])
+  })
+
+  it('long messages on a new card are cut at 300 characters each', () => {
+    const card = renderCard({ ...base, messageCount: 2, latestMessages: ['a'.repeat(400), 'short'] })
+    expect(card.text).toContain(`💬 “${'a'.repeat(299)}…”`)
+  })
+
+  it('a taken card keeps only the first message', () => {
+    const card = renderCard({ ...base, status: 'taken', assignee: '@ilyas', messageCount: 3, latestMessages: ['b', 'c'] })
+    expect(card.text.split('\n').at(-1)).toBe('💬 “Hi! I cannot upload my invoice.”')
+    expect(card.text).not.toContain('“c”')
   })
 
   it('shows a message counter once there is more than one message (FR-12)', () => {

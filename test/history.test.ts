@@ -205,6 +205,30 @@ describe('SC-5 / FR-22: History in the private chat', () => {
   })
 })
 
+describe('FR-12: View chat before taking it', () => {
+  it('sends the conversation so far privately, without taking it', async () => {
+    const jane = await visitor()
+    const c = await jane.say('Hello')
+    await jane.say('My invoice does not upload')
+    tg.reset()
+    await press(ilyas, `view:${c.number}`)
+    expect(tg.lastAnswer()?.text).toBe('Sent to your private chat with me.')
+    const transcript = tg.sent(ilyas.id).join('\n')
+    expect(transcript).toMatch(new RegExp(`^📜 Chat #${c.number}`))
+    expect(transcript).toContain('My invoice does not upload')
+    const [row] = await db.select().from(conversations).where(eq(conversations.id, c.id))
+    expect(row).toMatchObject({ status: 'new', assigneeId: null })
+  })
+
+  it('someone who never started the bot is sent to start it first', async () => {
+    const c = await (await visitor()).say('Hi')
+    const stranger: TgUser = { id: 9_101, first_name: 'Nora' }
+    tg.members.set(stranger.id, 'member')
+    await press(stranger, `view:${c.number}`)
+    expect(tg.lastAnswer()?.url).toBe('https://t.me/chadder_test_bot?start=team')
+  })
+})
+
 describe('SC-3 / FR-25: Check chat', () => {
   async function takenByAnna() {
     const jane = await visitor()

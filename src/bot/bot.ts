@@ -622,6 +622,14 @@ export function createBot({
         return
       }
 
+      case 'view': {
+        // FR-12: the conversation so far, privately, without taking it.
+        if (!(await findOperator(db, workspaceId, ctx.from.id))) return void (await askToStart(ctx))
+        await answer(ctx, { text: texts.sentPrivately })
+        await sendTranscript(ctx.from.id, conversation.id)
+        return
+      }
+
       case 'history_open': {
         await answer(ctx)
         await sendTranscript(ctx.from.id, conversation.id)

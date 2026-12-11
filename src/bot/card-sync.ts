@@ -1,13 +1,13 @@
 // Posts or edits the conversation card so it matches the database (FR-9, FR-11, FR-12).
 // Runs as a queue job: Telegram errors throw, and the queue retries (FR-21).
 import { alias } from 'drizzle-orm/pg-core'
-import { and, asc, count, eq } from 'drizzle-orm'
+import { and, asc, count, desc, eq } from 'drizzle-orm'
 import { GrammyError, type Api } from 'grammy'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
 import { cardFieldsFor, resolveCardFields } from '../identity/card-fields.js'
-import { renderCard } from './card.js'
+import { CARD_MESSAGES, renderCard } from './card.js'
 import { operatorHandle } from './operators.js'
 
 const previous = alias(conversations, 'previous')
@@ -53,6 +53,19 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
   const [{ total }] = (await db.select({ total: count() }).from(messages).where(visitorMessages)) as [
     { total: number },
   ]
+  const latest =
+    conversation.status === 'new'
+      ? (
+          await db
+            .select({ text: messages.text })
+            .from(messages)
+            .where(visitorMessages)
+            .orderBy(desc(messages.createdAt), desc(messages.id))
+            .limit(CARD_MESSAGES)
+        )
+          .reverse()
+          .map((m) => m.text ?? '📎 File')
+      : undefined
 
   const card = renderCard({
     number: conversation.number,
@@ -62,6 +75,7 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
     // A first message with only files shows as "📎 File" on the card.
     firstMessage: first ? (first.text ?? '📎 File') : null,
     messageCount: total,
+    latestMessages: latest,
     assignee: assignee ? operatorHandle(assignee) : null,
     finishedBy: conversation.finishedBy,
     durationMinutes: conversation.finishedAt

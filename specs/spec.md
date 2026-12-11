@@ -145,7 +145,7 @@ Each field line is `<label>: <value>` from `card.fields`, in config order. Visit
 
 | State | Card header | Buttons |
 | --- | --- | --- |
-| New | 🆕 New chat! · #142 (after more messages: "💬 3 messages") | Take chat, Assign |
+| New | 🆕 New chat! · #142 (after more messages: "💬 3 messages" and the last five messages) | Take chat, Assign, View chat |
 | Taken | 💬 Chat #142 · Already taken by @ilyas, and under it "↪️ Assigned by @admin" or "↪️ Handed over from @anna (left the group)" when the chat was not taken directly | Check chat, Assign |
 | Finished by operator | ✅ Chat #142 · Finished by @ilyas · 14 min | — |
 | Finished by visitor | 🔚 Chat #142 · Finished by visitor | — |
@@ -235,7 +235,7 @@ How the visitor is identified is described in "Visitor identification"; what the
 - **FR-9.** One card is created per conversation, not per message: on the first message of a new conversation. The format is in "Card and bot messages": the "New chat!" header, the fields from FR-6, the first message (up to 500 characters) and the website page.
 - **FR-10.** A new conversation's card has "Take chat" and "Assign" buttons. Once taken, the header shows "Already taken by @username" and "Take chat" becomes "Check chat" (FR-25). "Assign" works for admins only: the role is checked with `getChatMember` on press, others get an alert refusal.
 - **FR-11.** When the status changes, the bot edits the card instead of posting a new message, to keep the chat clean.
-- **FR-12.** New visitor messages in a conversation without an assignee do not create cards; they update the counter on the existing card.
+- **FR-12.** New visitor messages in a conversation without an assignee do not create cards; they update the existing card: the counter and the visitor's last five messages (each cut at 300 characters, with "… 3 earlier messages" above them when there are more), so the team sees what it is about before taking it. "👁 View chat" on a new card sends the whole conversation so far to the presser's private chat without taking it. Once taken, the card shows only the first message again.
 
 ### Conversations and messaging
 

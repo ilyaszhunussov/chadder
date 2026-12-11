@@ -108,6 +108,7 @@ Connect to `/api/widget/ws?token=<visitorToken>` (browsers cannot set headers on
 | Value | Button |
 | --- | --- |
 | `take:<id>` | Take chat |
+| `view:<id>` | View chat: the conversation so far, sent privately, without taking it (new cards only) |
 | `assign:<id>` | Assign: the bot sends the admin the operator list in a private chat |
 | `assign_to:<id>:<operatorId>` | Operator picked in the Assign list |
 | `check:<id>` | Check chat |

@@ -4,6 +4,9 @@ import type { InlineKeyboardMarkup } from 'grammy/types'
 import type { CardLine } from '../identity/card-fields.js'
 
 export const FIRST_MESSAGE_LIMIT = 500
+/** A new card shows the visitor's latest messages, so the team sees what it is about before taking it. */
+export const CARD_MESSAGES = 5
+export const CARD_MESSAGE_LIMIT = 300
 
 export interface CardData {
   number: number
@@ -12,6 +15,8 @@ export interface CardData {
   pageUrl: string | null
   firstMessage: string | null
   messageCount: number
+  /** The visitor's last messages (up to CARD_MESSAGES, oldest first); shown while the chat is new. */
+  latestMessages?: string[]
   /** Who took the conversation: "@username", or the first name when there is no username. */
   assignee?: string | null
   finishedBy?: 'operator' | 'visitor' | null
@@ -72,7 +77,14 @@ export function renderCard(card: CardData): RenderedCard {
   lines.push('')
   for (const field of card.fields) lines.push(`${escapeHtml(field.label)}: ${escapeHtml(field.value)}`)
   if (card.pageUrl) lines.push(`🌐 Page: ${escapeHtml(pagePath(card.pageUrl))}`)
-  if (card.firstMessage) {
+  const latest = card.latestMessages ?? []
+  if (card.status === 'new' && latest.length > 1) {
+    // FR-12: everything the visitor wrote so far, the latest last.
+    lines.push('')
+    const earlier = card.messageCount - latest.length
+    if (earlier > 0) lines.push(`… ${earlier} earlier ${earlier === 1 ? 'message' : 'messages'}`)
+    for (const m of latest) lines.push(`💬 “${escapeHtml(truncate(m, CARD_MESSAGE_LIMIT))}”`)
+  } else if (card.firstMessage) {
     lines.push('', `💬 “${escapeHtml(truncate(card.firstMessage, FIRST_MESSAGE_LIMIT))}”`)
   }
 
@@ -90,6 +102,8 @@ export function renderCard(card: CardData): RenderedCard {
             : { text: '✋ Take chat', callback_data: `take:${card.number}` },
           { text: '👥 Assign', callback_data: `assign:${card.number}` },
         ],
+        // FR-12: read the whole conversation privately before deciding to take it.
+        ...(card.status === 'new' ? [[{ text: '👁 View chat', callback_data: `view:${card.number}` }]] : []),
       ],
     },
   }
