@@ -40,7 +40,8 @@ services:
   test-site:
     image: node:22-alpine
     working_dir: /site
-    command: ["node", "server.mjs"]
+    # --watch: picks up changes after git pull without a restart.
+    command: ["node", "--watch", "server.mjs"]
     volumes:
       - ./examples/test-site:/site:ro
     environment:
