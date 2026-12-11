@@ -45,6 +45,8 @@ Chadder is an open source, self-hosted helpdesk: a website widget plus a Telegra
 
 To try the bot locally: create a test bot with @BotFather, put `TELEGRAM_BOT_TOKEN`, `SETUP_CODE` and `PUBLIC_URL` in `.env`, run `cloudflared tunnel --url http://localhost:3000` and use the https address it prints as `PUBLIC_URL`, then `docker compose up`.
 
+Releasing: set `version` in `package.json`, commit, then push a tag `vX.Y.Z`. `.github/workflows/release.yml` runs the checks and publishes `ghcr.io/<owner>/chadder:X.Y.Z`, `:X.Y` and `:latest` (amd64 and arm64). `.github/workflows/ci.yml` runs the checks on every push and pull request.
+
 Migrations are applied automatically on startup. Never edit a migration that is already committed; generate a new one.
 
 ## Hard rules
