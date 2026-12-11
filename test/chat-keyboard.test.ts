@@ -97,25 +97,31 @@ beforeEach(async () => {
   tg.reset()
 })
 
-describe('FR-15: open chats as buttons in the private chat', () => {
-  it('taking a chat puts it under the input field, marked as the one messages go to', async () => {
+const press = write
+const placeholderOf = (user: TgUser) =>
+  (tg.callsOf('sendMessage', user.id).at(-1)!.payload.reply_markup as { input_field_placeholder?: string })
+    .input_field_placeholder
+
+describe('FR-15: the menu under the input field', () => {
+  it('one chat: its actions, no list; the input field says who gets the message', async () => {
     const c = await (await visitor('Jane Doe')).say('Hello')
     await take(anna, c.number)
     expect(tg.sent(anna.id).at(-1)).toBe(`Now replying to chat #${c.number} · Jane.`)
-    expect(keyboardOf(anna)).toEqual([`✅ #${c.number} · Jane`])
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c.number}`, `↩️ Release chat #${c.number}`])
+    expect(placeholderOf(anna)).toBe(`Message to Jane (#${c.number})`)
     const markup = tg.callsOf('sendMessage', anna.id).at(-1)!.payload.reply_markup as Record<string, unknown>
     expect(markup).toMatchObject({ is_persistent: true, resize_keyboard: true })
   })
 
-  it('with two chats both are there and the last taken is marked', async () => {
+  it('a new chat opens with its actions; the list button appears with a second chat', async () => {
     const c1 = await (await visitor('Jane Doe')).say('One')
     const c2 = await (await visitor('Marco Rossi')).say('Two')
     await take(anna, c1.number)
     await take(anna, c2.number)
-    expect(keyboardOf(anna)).toEqual([`#${c1.number} · Jane`, `✅ #${c2.number} · Marco`])
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c2.number}`, `↩️ Release chat #${c2.number}`, '⬅️ All chats (2)'])
   })
 
-  it('pressing a chat button switches to it; the button text never reaches the visitor', async () => {
+  it('All chats lists them, the active one marked; picking one switches and shows its actions', async () => {
     const jane = await visitor('Jane Doe')
     const marco = await visitor('Marco Rossi')
     const c1 = await jane.say('One')
@@ -123,28 +129,74 @@ describe('FR-15: open chats as buttons in the private chat', () => {
     await take(anna, c1.number)
     await take(anna, c2.number)
 
-    await write(anna, `#${c1.number} · Jane`)
+    await press(anna, '⬅️ All chats (2)')
+    expect(tg.sent(anna.id).at(-1)).toBe('Choose the chat your messages go to:')
+    expect(keyboardOf(anna)).toEqual([`#${c1.number} · Jane`, `✅ #${c2.number} · Marco`])
+
+    await press(anna, `#${c1.number} · Jane`)
     expect((await operatorOf(anna)).activeConversationId).toBe(c1.id)
     expect(tg.sent(anna.id).at(-1)).toBe(`Now replying to chat #${c1.number} · Jane.\n\nJane: One`)
-    expect(keyboardOf(anna)).toEqual([`✅ #${c1.number} · Jane`, `#${c2.number} · Marco`])
-    expect(await jane.texts()).not.toContain(`#${c1.number} · Jane`)
-
-    // The marked button again: nothing changes, nothing is sent to the visitor.
-    await write(anna, `✅ #${c1.number} · Jane`)
-    expect((await operatorOf(anna)).activeConversationId).toBe(c1.id)
-    expect(await jane.texts()).toEqual(['One'])
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c1.number}`, `↩️ Release chat #${c1.number}`, '⬅️ All chats (2)'])
 
     await write(anna, 'Hi Jane')
-    expect((await jane.texts()).at(-1)).toBe('Hi Jane')
+    expect(await jane.texts()).toEqual(['One', 'Hi Jane'])
+    expect(await marco.texts()).toEqual(['Two'])
   })
 
-  it('a button left over for a chat that is no longer mine is not sent anywhere', async () => {
+  it('Finish asks first; Keep leaves it open, Yes finishes it', async () => {
+    const jane = await visitor('Jane Doe')
+    const c1 = await jane.say('One')
+    const c2 = await (await visitor('Marco Rossi')).say('Two')
+    await take(anna, c2.number)
+    await take(anna, c1.number)
+
+    await press(anna, `🏁 Finish chat #${c1.number}`)
+    expect(tg.sent(anna.id).at(-1)).toBe(`Finish chat #${c1.number} with Jane? They will see that the chat has ended.`)
+    expect(keyboardOf(anna)).toEqual([`✔️ Yes, finish chat #${c1.number}`, `✖️ Keep chat #${c1.number}`])
+
+    await press(anna, `✖️ Keep chat #${c1.number}`)
+    expect(tg.sent(anna.id).at(-1)).toBe(`Chat #${c1.number} stays open.`)
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c1.number}`, `↩️ Release chat #${c1.number}`, '⬅️ All chats (2)'])
+
+    await press(anna, `🏁 Finish chat #${c1.number}`)
+    await press(anna, `✔️ Yes, finish chat #${c1.number}`)
+    expect(tg.sent(anna.id).at(-1)).toBe(`✅ Chat #${c1.number} finished.`)
+    const { conversations } = await import('../src/db/schema.js')
+    const [row] = await db.select().from(conversations).where(eq(conversations.id, c1.id))
+    expect(row).toMatchObject({ status: 'finished', finishedBy: 'operator' })
+    // One chat left: its actions, no list.
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c2.number}`, `↩️ Release chat #${c2.number}`])
+  })
+
+  it('Release hands the chat back to the team; with none left the buttons go away', async () => {
+    const c = await (await visitor('Jane Doe')).say('One')
+    await take(anna, c.number)
+    await press(anna, `↩️ Release chat #${c.number}`)
+    expect(tg.sent(anna.id).at(-1)).toMatch(new RegExp(`You released chat #${c.number}`))
+    expect(keyboardOf(anna)).toBe('removed')
+    const card = tg.callsOf('editMessageText', GROUP).at(-1)!.payload.text as string
+    expect(card).not.toContain('Already taken')
+  })
+
+  it('several chats left and none chosen: the list', async () => {
+    const c1 = await (await visitor('Jane Doe')).say('One')
+    const c2 = await (await visitor('Marco Rossi')).say('Two')
+    const c3 = await (await visitor('Lea Müller')).say('Three')
+    for (const c of [c1, c2, c3]) await take(anna, c.number)
+    await press(anna, `🏁 Finish chat #${c3.number}`)
+    await press(anna, `✔️ Yes, finish chat #${c3.number}`)
+    expect(keyboardOf(anna)).toEqual([`#${c1.number} · Jane`, `#${c2.number} · Marco`])
+  })
+
+  it('button texts never reach a visitor, even for a chat that is no longer mine', async () => {
     const jane = await visitor('Jane Doe')
     const c = await jane.say('One')
     await take(anna, c.number)
     await deliver(app, secret, tg.callback(anna, `release:${c.number}`))
-    await write(anna, `#${c.number} · Jane`)
-    expect(tg.sent(anna.id).at(-1)).toMatch(/not assigned to you/)
+    for (const text of [`#${c.number} · Jane`, `🏁 Finish chat #${c.number}`, `✔️ Yes, finish chat #${c.number}`, `↩️ Release chat #${c.number}`]) {
+      await press(anna, text)
+      expect(tg.sent(anna.id).at(-1)).toMatch(/not assigned to you/)
+    }
     expect(await jane.texts()).toEqual(['One'])
   })
 
@@ -154,21 +206,7 @@ describe('FR-15: open chats as buttons in the private chat', () => {
     await take(anna, c1.number)
     await take(anna, c2.number)
     await write(anna, `/switch ${c1.number}`)
-    expect(keyboardOf(anna)).toEqual([`✅ #${c1.number} · Jane`, `#${c2.number} · Marco`])
-  })
-
-  it('release and finish take the chat off; with none left the buttons go away', async () => {
-    const c1 = await (await visitor('Jane Doe')).say('One')
-    const c2 = await (await visitor('Marco Rossi')).say('Two')
-    await take(anna, c1.number)
-    await take(anna, c2.number)
-
-    // One chat left: plain messages go there, so it is the marked one.
-    await deliver(app, secret, tg.callback(anna, `release:${c2.number}`))
-    expect(keyboardOf(anna)).toEqual([`✅ #${c1.number} · Jane`])
-
-    await deliver(app, secret, tg.callback(anna, `finish:${c1.number}`))
-    expect(keyboardOf(anna)).toBe('removed')
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c1.number}`, `↩️ Release chat #${c1.number}`, '⬅️ All chats (2)'])
   })
 
   it('when the visitor ends the chat, the notice updates the buttons', async () => {
@@ -180,20 +218,20 @@ describe('FR-15: open chats as buttons in the private chat', () => {
     expect(keyboardOf(anna)).toBe('removed')
   })
 
-  it('an admin assigning a chat: the new owner gets it marked, the previous one loses it', async () => {
+  it('an admin assigning a chat: the new owner gets its actions, the previous one loses them', async () => {
     const c = await (await visitor('Jane Doe')).say('One')
     await take(anna, c.number)
     await deliver(app, secret, tg.callback(boss, `assign_to:${c.number}:${boss.id}`))
-    expect(keyboardOf(boss)).toEqual([`✅ #${c.number} · Jane`])
+    expect(keyboardOf(boss)).toEqual([`🏁 Finish chat #${c.number}`, `↩️ Release chat #${c.number}`])
     expect(keyboardOf(anna)).toBe('removed')
   })
 
-  it('/start shows the buttons of the open chats', async () => {
+  it('/start shows the menu', async () => {
     const c = await (await visitor('Jane Doe')).say('One')
     await take(anna, c.number)
     tg.reset()
     await write(anna, '/start')
-    expect(keyboardOf(anna)).toEqual([`✅ #${c.number} · Jane`])
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c.number}`, `↩️ Release chat #${c.number}`])
   })
 })
 
@@ -209,7 +247,7 @@ describe('FR-15: "Take chat" on my own card opens the private chat on it', () =>
     expect(tg.lastAnswer()).toEqual(expect.objectContaining({ url: `https://t.me/chadder_test_bot?start=chat_${c1.number}` }))
     expect((await operatorOf(anna)).activeConversationId).toBe(c1.id)
     expect(tg.sent(anna.id).at(-1)).toBe(`Now replying to chat #${c1.number} · Jane.\n\nJane: One`)
-    expect(keyboardOf(anna)).toEqual([`✅ #${c1.number} · Jane`, `#${c2.number} · Marco`])
+    expect(keyboardOf(anna)).toEqual([`🏁 Finish chat #${c1.number}`, `↩️ Release chat #${c1.number}`, '⬅️ All chats (2)'])
   })
 
   it('"Check chat" on my own card does the same', async () => {

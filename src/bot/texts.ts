@@ -51,6 +51,9 @@ export const texts = {
   pickChat: 'Choose the chat your messages go to:',
   switched: (n: number, visitor: string) => `Now replying to chat #${n} · ${visitor}.`,
   you: 'You',
+  messageTo: (visitor: string, n: number) => `Message to ${visitor} (#${n})`,
+  finishAsk: (n: number, visitor: string) => `Finish chat #${n} with ${visitor}? They will see that the chat has ended.`,
+  kept: (n: number) => `Chat #${n} stays open.`,
   // Finishing (FR-17)
   finishedDm: (n: number) => `✅ Chat #${n} finished.`,
   chatAlreadyFinished: (n: number) => `Chat #${n} is already finished, so this message was not sent.`,

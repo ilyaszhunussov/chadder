@@ -1,5 +1,8 @@
-// FR-15: the operator's open chats as buttons under the input field of the private chat.
-// Pressing one switches the chat plain messages go to; the marked one is where they go now.
+// FR-15: buttons under the input field of the operator's private chat. A small menu:
+//   chat view:  [🏁 Finish chat #142] [↩️ Release chat #142] / [⬅️ All chats (3)] (only with several chats)
+//   list view:  one button per open chat, the active one marked: [✅ #142 · Jane] [#143 · Marco]
+//   confirm:    [✔️ Yes, finish chat #142] [✖️ Keep chat #142]
+// Every keyboard arrives with a bot message; Telegram has no other way to change it.
 import { and, desc, eq, ne } from 'drizzle-orm'
 import type { Api } from 'grammy'
 import type { ReplyKeyboardMarkup, ReplyKeyboardRemove } from 'grammy/types'
@@ -8,27 +11,70 @@ import { messages, operators } from '../db/schema.js'
 import { myOpenChats, type OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
 
-const ACTIVE = '✅ '
+export type View = { kind: 'auto' } | { kind: 'list' } | { kind: 'confirm'; number: number }
 
-const buttonText = (chat: OpenChat, active: boolean) => `${active ? ACTIVE : ''}#${chat.number} · ${chat.visitorName}`
+/** What a pressed button means; undefined for ordinary text. */
+export type Pressed =
+  | { kind: 'chat'; number: number }
+  | { kind: 'finish'; number: number }
+  | { kind: 'finish_yes'; number: number }
+  | { kind: 'keep'; number: number }
+  | { kind: 'release'; number: number }
+  | { kind: 'list' }
 
-/** The chat number on a button the operator pressed, e.g. "✅ #142 · Jane" → 142. */
-export function chatButtonNumber(text: string): number | undefined {
-  const match = /^(?:✅ )?#(\d+) · \S.*$/u.exec(text)
-  return match ? Number(match[1]) : undefined
+const button = {
+  chat: (c: OpenChat, active: boolean) => `${active ? '✅ ' : ''}#${c.number} · ${c.visitorName}`,
+  finish: (n: number) => `🏁 Finish chat #${n}`,
+  finishYes: (n: number) => `✔️ Yes, finish chat #${n}`,
+  keep: (n: number) => `✖️ Keep chat #${n}`,
+  release: (n: number) => `↩️ Release chat #${n}`,
+  list: (count: number) => `⬅️ All chats (${count})`,
 }
 
-/** The buttons for an operator's open chats now; none left: the keyboard goes away. */
-export async function chatKeyboard(db: Db, operatorId: string): Promise<ReplyKeyboardMarkup | ReplyKeyboardRemove> {
+export function pressedButton(text: string): Pressed | undefined {
+  let m: RegExpExecArray | null
+  if ((m = /^(?:✅ )?#(\d+) · \S.*$/u.exec(text))) return { kind: 'chat', number: Number(m[1]) }
+  if ((m = /^🏁 Finish chat #(\d+)$/u.exec(text))) return { kind: 'finish', number: Number(m[1]) }
+  if ((m = /^✔️ Yes, finish chat #(\d+)$/u.exec(text))) return { kind: 'finish_yes', number: Number(m[1]) }
+  if ((m = /^✖️ Keep chat #(\d+)$/u.exec(text))) return { kind: 'keep', number: Number(m[1]) }
+  if ((m = /^↩️ Release chat #(\d+)$/u.exec(text))) return { kind: 'release', number: Number(m[1]) }
+  if (/^⬅️ All chats \(\d+\)$/u.test(text)) return { kind: 'list' }
+  return undefined
+}
+
+/** The chat plain messages go to: the chosen one, or the only one (FR-15). */
+export async function effectiveActive(db: Db, operatorId: string, chats: OpenChat[]): Promise<OpenChat | undefined> {
+  const [me] = await db.select({ active: operators.activeConversationId }).from(operators).where(eq(operators.id, operatorId))
+  return chats.find((c) => c.id === me?.active) ?? (chats.length === 1 ? chats[0] : undefined)
+}
+
+/**
+ * The keyboard for an operator now. "auto": the active chat's actions, or the list when several
+ * chats are open and none is chosen; nothing when no chat is open.
+ */
+export async function chatKeyboard(
+  db: Db,
+  operatorId: string,
+  view: View = { kind: 'auto' },
+): Promise<ReplyKeyboardMarkup | ReplyKeyboardRemove> {
   const chats = await myOpenChats(db, operatorId)
   if (chats.length === 0) return { remove_keyboard: true }
-  const [me] = await db.select({ active: operators.activeConversationId }).from(operators).where(eq(operators.id, operatorId))
-  // With exactly one chat, plain messages go there even if none is chosen.
-  const activeId = chats.some((c) => c.id === me?.active) ? me!.active : chats.length === 1 ? chats[0]!.id : null
-  const buttons = chats.map((c) => ({ text: buttonText(c, c.id === activeId) }))
-  const rows: { text: string }[][] = []
-  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2))
-  return { keyboard: rows, is_persistent: true, resize_keyboard: true }
+  const active = await effectiveActive(db, operatorId, chats)
+  const base = { is_persistent: true, resize_keyboard: true } as const
+  const placeholder = active ? { input_field_placeholder: texts.messageTo(active.visitorName, active.number) } : {}
+
+  if (view.kind === 'confirm') {
+    return { ...base, ...placeholder, keyboard: [[{ text: button.finishYes(view.number) }, { text: button.keep(view.number) }]] }
+  }
+  if (view.kind === 'list' || !active) {
+    const buttons = chats.map((c) => ({ text: button.chat(c, c.id === active?.id) }))
+    const rows: { text: string }[][] = []
+    for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2))
+    return { ...base, ...placeholder, keyboard: rows }
+  }
+  const rows = [[{ text: button.finish(active.number) }, { text: button.release(active.number) }]]
+  if (chats.length > 1) rows.push([{ text: button.list(chats.length) }])
+  return { ...base, ...placeholder, keyboard: rows }
 }
 
 const RECENT = 3
@@ -51,7 +97,7 @@ export async function switchedText(db: Db, chat: OpenChat): Promise<string> {
   return lines.length ? `${head}\n\n${lines.join('\n')}` : head
 }
 
-/** A queued notice for an operator; with chatButtonsOf, it also brings their chat buttons up to date. */
+/** A queued notice for an operator; with chatButtonsOf, it also brings their buttons up to date. */
 export async function sendNotice(db: Db, api: Api, notice: { chatId: number; text: string; chatButtonsOf?: string }) {
   const reply_markup = notice.chatButtonsOf ? await chatKeyboard(db, notice.chatButtonsOf) : undefined
   await api.sendMessage(notice.chatId, notice.text, reply_markup ? { reply_markup } : {})

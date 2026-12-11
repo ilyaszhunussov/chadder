@@ -32,7 +32,7 @@ import { botRemoved, botReturned, isInChat, memberJoined, memberLeft } from './g
 import { historyPage, packTranscript, periodPicker, transcriptText, type Period } from './history.js'
 import { isWatching, notifyWatchers, unwatch, watch, watcherChats } from './watchers.js'
 import { takenMessage } from './taken-message.js'
-import { chatButtonNumber, chatKeyboard, switchedText } from './chat-keyboard.js'
+import { chatKeyboard, pressedButton, switchedText, type Pressed, type View } from './chat-keyboard.js'
 import type { OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
 
@@ -274,14 +274,9 @@ export function createBot({
   privateChat.on('message:text', async (ctx) => {
     if (ctx.message.text.startsWith('/')) return void (await ctx.reply(texts.nothingToReply))
     const me = (await findOperator(db, workspaceId, ctx.from.id))!
-    // A chat button under the input field: switch, never send the button text to a visitor.
-    const pressed = chatButtonNumber(ctx.message.text)
-    if (pressed !== undefined) {
-      const chat = (await myOpenChats(db, me.id)).find((c) => c.number === pressed)
-      if (!chat) return void (await sendWithChats(ctx.from.id, me.id, texts.notYours))
-      await setActiveChat(db, me.id, chat.id)
-      return void (await switchTo(ctx.from.id, me.id, chat))
-    }
+    // A button under the input field: never send its text to a visitor.
+    const pressed = pressedButton(ctx.message.text)
+    if (pressed) return void (await onMenuButton(ctx.from, me.id, pressed))
     const replied = conversationNumberIn(ctx.message.reply_to_message?.text)
     const target = await resolveTarget(db, me, replied)
     if (!target.ok) {
@@ -433,9 +428,52 @@ export function createBot({
       .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
       .where(eq(conversations.id, conversationId))
       .then((rows) => visitorFirstName(rows[0]?.attributes ?? {})))
-  /** A private message that also brings the operator's chat buttons up to date (FR-15). */
-  const sendWithChats = async (chatId: number, operatorId: string, text: string) =>
-    sendPrivately(chatId, text, { reply_markup: await chatKeyboard(db, operatorId) })
+  /** A private message that also brings the operator's buttons up to date (FR-15). */
+  const sendWithChats = async (chatId: number, operatorId: string, text: string, view?: View) =>
+    sendPrivately(chatId, text, { reply_markup: await chatKeyboard(db, operatorId, view) })
+
+  /** FR-17: the assignee hands the chat back to the team. */
+  const releaseAs = async (operatorId: string, conversationId: string) => {
+    const released = await releaseConversation(db, conversationId, operatorId)
+    if (released) {
+      await refreshCard(conversationId)
+      await live.assigneeChanged(conversationId)
+    }
+    return released
+  }
+
+  /** The menu under the input field (FR-15): chats, then the chosen chat's actions. */
+  const onMenuButton = async (from: { id: number; first_name: string }, operatorId: string, pressed: Pressed) => {
+    const chats = await myOpenChats(db, operatorId)
+    if (pressed.kind === 'list') {
+      if (chats.length === 0) return sendWithChats(from.id, operatorId, texts.noOpenChats)
+      return sendWithChats(from.id, operatorId, texts.pickChat, { kind: 'list' })
+    }
+    const chat = chats.find((c) => c.number === pressed.number)
+    if (!chat) return sendWithChats(from.id, operatorId, texts.notYours)
+    switch (pressed.kind) {
+      case 'chat':
+        await setActiveChat(db, operatorId, chat.id)
+        return switchTo(from.id, operatorId, chat)
+      case 'finish':
+        // The actions are for the chat they belong to; make it the active one.
+        await setActiveChat(db, operatorId, chat.id)
+        return sendWithChats(from.id, operatorId, texts.finishAsk(chat.number, chat.visitorName), {
+          kind: 'confirm',
+          number: chat.number,
+        })
+      case 'keep':
+        return sendWithChats(from.id, operatorId, texts.kept(chat.number))
+      case 'finish_yes': {
+        const finished = await finishAsOperator(chat.id, from)
+        return sendWithChats(from.id, operatorId, finished ? texts.finishedDm(chat.number) : texts.chatFinished)
+      }
+      case 'release': {
+        const released = await releaseAs(operatorId, chat.id)
+        return sendWithChats(from.id, operatorId, released ? texts.released(chat.number) : texts.notYours)
+      }
+    }
+  }
   /** "Now replying to chat #142 · Jane." with the last messages, and the buttons. */
   const switchTo = async (chatId: number, operatorId: string, chat: OpenChat) =>
     sendWithChats(chatId, operatorId, await switchedText(db, chat))
@@ -555,10 +593,8 @@ export function createBot({
 
       case 'release': {
         const me = await findOperator(db, workspaceId, ctx.from.id)
-        const released = me ? await releaseConversation(db, conversation.id, me.id) : undefined
+        const released = me ? await releaseAs(me.id, conversation.id) : undefined
         if (!released) return void (await alert(ctx, texts.notYours))
-        await refreshCard(conversation.id)
-        await live.assigneeChanged(conversation.id)
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
         await answer(ctx, { text: texts.releasedToast })
         await sendWithChats(ctx.from.id, me!.id, texts.released(conversation.number))

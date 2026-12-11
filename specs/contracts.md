@@ -129,7 +129,7 @@ Bot commands:
 | `/history` | Private chat | Period picker for History (FR-22); also in the bot's menu |
 | `/finish [n]` | Private chat | Finishes chat #n, or the active one (or the only one) when no number is given; assignee only (FR-17) |
 | `/switch [n]` | Private chat | Without a number: lists the operator's open chats as buttons. With a number: makes chat #n the active one (FR-15) |
-| `#<n> · <name>` / `✅ #<n> · <name>` | Private chat | Not a command: the text of a chat button under the input field (a persistent reply keyboard). Makes chat #n the active one; never relayed to a visitor (FR-15) |
+| Menu buttons | Private chat | Not commands: texts of the persistent reply keyboard, never relayed to a visitor (FR-15). `#<n> · <name>` or `✅ #<n> · <name>`: make #n active. `🏁 Finish chat #<n>`: ask to confirm. `✔️ Yes, finish chat #<n>` / `✖️ Keep chat #<n>`: confirm or cancel. `↩️ Release chat #<n>`: release. `⬅️ All chats (<count>)`: show the list. A button for a chat that is no longer the operator's is answered with "not assigned to you" |
 
 Watchers (Check chat, FR-25) get copies as `👀 #142 · Jane: <text>` and `👀 #142 · @anna: <text>`; replying to them is refused. History pages edit the message in place; a transcript is plain text, split into up to five messages of 4096 characters, otherwise sent as `chat-<n>.txt`.
 
