@@ -41,6 +41,14 @@ export const USERS = {
     locale: 'de',
     meta: { companyName: 'Initech AG', companyId: 108 },
   },
+  chloe: {
+    sub: 'test-1004',
+    name: 'Chloé Martin',
+    preferred_username: 'chloe',
+    email: 'chloe@umbrella.example',
+    locale: 'fr',
+    meta: { companyName: 'Umbrella SA', companyId: 64 },
+  },
 }
 
 const b64url = (value) => Buffer.from(typeof value === 'string' ? value : JSON.stringify(value)).toString('base64url')

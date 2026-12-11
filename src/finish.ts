@@ -6,7 +6,7 @@ import { conversations, messages, operators, watchers } from './db/schema.js'
 
 /** Closing texts the visitor sees in the widget (spec: "Card and bot messages"). */
 export const visitorClosingText = {
-  // Translated by the widget in task 15 (FR-26); stored in English.
+  // Stored in English for transcripts; the widget shows its own translation (FR-26) by systemEvent.
   byOperator: (operatorFirstName: string) =>
     `${operatorFirstName} finished the chat. Thanks for reaching out! If you need anything else, just write — we'll start a new chat.`,
   byVisitor: 'Chat ended. Thanks! Need anything else? Just send a new message.',
@@ -38,6 +38,8 @@ export async function finishConversation(db: Db, conversationId: string, who: Fi
       .values({
         conversationId,
         authorType: 'system',
+        // Who finished it, so the widget can name them in the visitor's language.
+        authorId: who.by === 'operator' ? who.operatorId : null,
         text: who.by === 'operator' ? visitorClosingText.byOperator(who.operatorFirstName) : visitorClosingText.byVisitor,
         // Nothing to deliver to Telegram for a system message.
         deliveredToTgAt: new Date(),

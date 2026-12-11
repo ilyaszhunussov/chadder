@@ -38,8 +38,9 @@ type Conversation = {
 type Message = {
   id: string
   authorType: 'visitor' | 'operator' | 'system'
-  operatorName: string | null    // operator's first name only (FR-28)
-  text: string | null
+  operatorName: string | null    // operator's first name only (FR-28): the author, or who finished the chat
+  systemEvent: 'finished_by_operator' | 'finished_by_visitor' | null   // system messages only
+  text: string | null            // system messages: the English text; the widget shows its own translation (FR-26)
   attachments: Attachment[]
   createdAt: string
 }
@@ -52,7 +53,7 @@ type Attachment = {
 }
 ```
 
-`POST /session` returns `{ visitorToken, anonymousId?, formNeeded, widget: WidgetSettings, conversation: Conversation | null }`, where `WidgetSettings` is `{ color, position, greeting, defaultLocale, privacyPolicyUrl, anonymousForm }` from the config (`anonymousForm` is `[]` in token mode); `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
+`POST /session` returns `{ visitorToken, anonymousId?, locale, formNeeded, widget: WidgetSettings, conversation: Conversation | null }`, where `locale` is the widget language (the token's `locale` if Chadder speaks it, otherwise `widget.defaultLocale`; always the default in anonymous mode) and `WidgetSettings` is `{ color, position, greeting, defaultLocale, privacyPolicyUrl, anonymousForm }` from the config (`greeting` is `null` when the config has none: the widget greets in the visitor's language; `anonymousForm` is `[]` in token mode); `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
 
 When a conversation ends, Chadder adds a `system` message with the closing text from "Card and bot messages" in the spec. It is stored in English; the widget translates it in task 15 (FR-26).
 

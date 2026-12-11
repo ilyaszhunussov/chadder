@@ -125,7 +125,7 @@ export const messages = pgTable(
       .notNull()
       .references(() => conversations.id, { onDelete: 'cascade' }),
     authorType: authorType('author_type').notNull(),
-    // Operator id for operator messages; null for visitor and system messages.
+    // Operator id for operator messages and for the closing message of a chat an operator finished; otherwise null.
     authorId: uuid('author_id').references(() => operators.id, { onDelete: 'set null' }),
     text: text('text'),
     tgMessageId: tgId('tg_message_id'),

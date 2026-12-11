@@ -217,8 +217,8 @@ A Telegram message holds up to 4096 characters. A long transcript is split into 
 - **FR-3.** In identity-token mode a conversation is bound to the user ID (`sub`), not to the browser. After clearing the browser or on another device, the widget shows the open conversation with its transcript (SC-7). In anonymous mode it is bound to the browser through a token in localStorage.
 - **FR-4.** The visitor sees a status: "Waiting for an operator…" or "You're chatting with \<name>".
 - **FR-5.** The widget has an "End chat" button with a confirmation. It ends the conversation from the visitor's side (SC-6).
-- **FR-26.** Widget texts use the language from `locale` in the token (en, de, fr, it), or `widget.defaultLocale` if it is missing. The team-facing bot speaks English.
-- **FR-27.** If an operator replied while the visitor was away, the widget button shows an unread badge. No emails are sent.
+- **FR-26.** Widget texts use the language from `locale` in the token (en, de, fr, it), or `widget.defaultLocale` if it is missing or not one of these (always the default in anonymous mode). This includes the closing messages and, when `widget.greeting` is not set in the config, the greeting; a greeting set in the config is shown as written. The team-facing bot speaks English.
+- **FR-27.** If an operator replied while the visitor was away, the widget button shows an unread badge with the number of replies. A reply counts as read once the visitor has had the widget open while it was there, or wrote after it; the browser remembers the last message seen (localStorage), so the badge survives reloads. No emails are sent.
 - **FR-28.** The visitor sees the operator by first name only (from Telegram), without last name or username. The widget links to the site's privacy policy. Colour, screen corner and greeting are set in the config.
 
 ### Visitor data

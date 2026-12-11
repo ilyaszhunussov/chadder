@@ -66,3 +66,27 @@ export function statusLine(state: ChatState, t: { idle: string; waiting: string;
 export function canEnd(state: ChatState): boolean {
   return state.status === 'new' || state.status === 'taken'
 }
+
+/**
+ * FR-27: operator replies the visitor has not seen yet. Seen means: after the last message
+ * the widget showed them (lastSeenId), or before their own latest message.
+ */
+export function unreadCount(messages: Message[], lastSeenId: string | null): number {
+  const seenAt = lastSeenId ? messages.findIndex((m) => m.id === lastSeenId) : -1
+  let lastVisitor = -1
+  messages.forEach((m, i) => {
+    if (m.authorType === 'visitor') lastVisitor = i
+  })
+  const from = Math.max(seenAt, lastVisitor) + 1
+  return messages.slice(from).filter((m) => m.authorType === 'operator').length
+}
+
+/** FR-26: a system message in the visitor's language; the server's English text otherwise. */
+export function systemText(
+  message: Message,
+  t: { finishedByOperator: (name: string) => string; finishedByVisitor: string },
+): string {
+  if (message.systemEvent === 'finished_by_operator' && message.operatorName) return t.finishedByOperator(message.operatorName)
+  if (message.systemEvent === 'finished_by_visitor') return t.finishedByVisitor
+  return message.text ?? ''
+}

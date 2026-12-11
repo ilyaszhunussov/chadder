@@ -7,7 +7,11 @@ export const styles = `
 .root.right { right: 20px; } .root.left { left: 20px; }
 .launcher { width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; cursor: pointer;
   box-shadow: 0 6px 20px rgba(17,24,39,.25); display: grid; place-items: center; }
+.launcher { position: relative; }
 .launcher svg { width: 26px; height: 26px; }
+.badge { position: absolute; top: -2px; right: -2px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px;
+  background: #dc2626; color: #fff; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center;
+  box-shadow: 0 0 0 2px #fff; box-sizing: border-box; }
 .panel { width: 360px; height: 560px; max-height: calc(100vh - 40px); max-width: calc(100vw - 40px); background: #fff; border-radius: 12px;
   box-shadow: 0 12px 40px rgba(17,24,39,.22); display: flex; flex-direction: column; overflow: hidden; }
 .header { background: var(--accent); color: #fff; padding: 12px 12px 12px 16px; display: flex; align-items: center; gap: 8px; }

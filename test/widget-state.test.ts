@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { afterSend, applyEvent, canEnd, emptyChat, fromConversation, statusLine } from '../widget/src/state.js'
+import { afterSend, applyEvent, canEnd, emptyChat, fromConversation, statusLine, systemText, unreadCount } from '../widget/src/state.js'
+import { textsFor } from '../widget/src/texts.js'
 import type { Conversation, Message } from '../widget/src/types.js'
 
 const t = { idle: 'Ask us anything', waiting: 'Waiting for an operator…', chattingWith: (n: string) => `You're chatting with ${n}` }
@@ -7,6 +8,7 @@ const msg = (id: string, authorType: Message['authorType'] = 'visitor', text = i
   id,
   authorType,
   operatorName: authorType === 'operator' ? 'Anna' : null,
+  systemEvent: null,
   text,
   attachments: [],
   createdAt: '2026-12-10T10:00:00Z',
@@ -63,5 +65,53 @@ describe('widget state (FR-2, FR-4, FR-5, FR-18)', () => {
   it('events for another conversation are ignored', () => {
     const s = fromConversation(conv('c1', 'new', [msg('m1')]))
     expect(applyEvent(s, { type: 'conversation.finished', data: { conversationId: 'other', by: 'visitor' } })).toBe(s)
+  })
+})
+
+describe('unread badge (FR-27)', () => {
+  const m = [msg('v1'), msg('o1', 'operator'), msg('o2', 'operator'), msg('v2'), msg('o3', 'operator')]
+
+  it('nothing seen yet: every operator reply after the visitor last wrote counts', () => {
+    expect(unreadCount(m, null)).toBe(1)
+    expect(unreadCount(m.slice(0, 3), null)).toBe(2)
+  })
+
+  it('counts operator replies after the last message the visitor saw', () => {
+    expect(unreadCount(m, 'o3')).toBe(0)
+    expect(unreadCount(m.slice(0, 3), 'o1')).toBe(1)
+    expect(unreadCount(m.slice(0, 3), 'v1')).toBe(2)
+  })
+
+  it('the visitor writing again means they saw what came before', () => {
+    expect(unreadCount(m, 'o1')).toBe(1)
+  })
+
+  it('a seen id from an older conversation does not hide new replies', () => {
+    expect(unreadCount(m.slice(0, 3), 'gone')).toBe(2)
+  })
+
+  it('visitor and system messages are never unread', () => {
+    expect(unreadCount([msg('v1'), msg('s1', 'system')], null)).toBe(0)
+  })
+})
+
+describe('closing message in the visitor language (FR-26)', () => {
+  const closing = (systemEvent: Message['systemEvent'], operatorName: string | null): Message => ({
+    ...msg('s', 'system', 'English text'),
+    operatorName,
+    systemEvent,
+  })
+
+  it('finished by the operator names them', () => {
+    expect(systemText(closing('finished_by_operator', 'Anna'), textsFor('de'))).toBe(textsFor('de').finishedByOperator('Anna'))
+    expect(systemText(closing('finished_by_operator', 'Anna'), textsFor('it'))).toContain('Anna')
+  })
+
+  it('finished by the visitor', () => {
+    expect(systemText(closing('finished_by_visitor', null), textsFor('fr'))).toBe(textsFor('fr').finishedByVisitor)
+  })
+
+  it('an unknown system message keeps the text from the server', () => {
+    expect(systemText(closing(null, null), textsFor('fr'))).toBe('English text')
   })
 })

@@ -15,6 +15,8 @@ export interface Session {
   conversation: Conversation | null
   /** Anonymous mode: the form must be filled in before the first message (FR-29). */
   formNeeded: boolean
+  /** The language for the widget texts (FR-26). */
+  locale: string
 }
 
 /** localStorage can be blocked (private mode, some embeds); then the visitor is new on each visit. */
@@ -47,6 +49,15 @@ export class ChadderClient {
     private baseUrl: string,
   ) {}
 
+  /** FR-27: the last message the visitor saw, kept in this browser. */
+  lastSeen(): string | null {
+    return storage.get(`chadder:${this.options.siteKey}:seen`) ?? null
+  }
+
+  markSeen(messageId: string): void {
+    storage.set(`chadder:${this.options.siteKey}:seen`, messageId)
+  }
+
   /**
    * POST /api/widget/session. With a login: a fresh identity token. Without one (anonymous
    * mode): the id this browser got before, kept in localStorage (FR-3), and the form if given.
@@ -58,6 +69,7 @@ export class ChadderClient {
       visitorToken: string
       anonymousId?: string
       formNeeded: boolean
+      locale: string
       widget: WidgetSettings
       conversation: Conversation | null
     }>(
@@ -68,7 +80,7 @@ export class ChadderClient {
     )
     this.visitorToken = res.visitorToken
     if (res.anonymousId) storage.set(idKey, res.anonymousId)
-    return { widget: res.widget, conversation: res.conversation, formNeeded: res.formNeeded }
+    return { widget: res.widget, conversation: res.conversation, formNeeded: res.formNeeded, locale: res.locale }
   }
 
   async current(): Promise<Conversation | null> {

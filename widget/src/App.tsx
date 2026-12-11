@@ -1,8 +1,8 @@
 // The chat widget UI (spec: "Card and bot messages", Figma "Website widget").
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { ApiError, type ChadderClient } from './api.js'
-import { applyEvent, afterSend, canEnd, emptyChat, fromConversation, statusLine, type ChatState } from './state.js'
-import { en as t } from './texts.js'
+import { applyEvent, afterSend, canEnd, emptyChat, fromConversation, statusLine, systemText, unreadCount, type ChatState } from './state.js'
+import { textsFor, type Texts } from './texts.js'
 import type { Attachment, FormField, Message, WidgetSettings } from './types.js'
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp']
@@ -17,6 +17,9 @@ export function App({ client }: { client: ChadderClient }) {
   const [error, setError] = useState<string | null>(null)
   const [confirmEnd, setConfirmEnd] = useState(false)
   const [formNeeded, setFormNeeded] = useState(false)
+  const [locale, setLocale] = useState('en')
+  const [lastSeen, setLastSeen] = useState<string | null>(() => client.lastSeen())
+  const t = textsFor(locale)
   const bodyRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -24,8 +27,9 @@ export function App({ client }: { client: ChadderClient }) {
     let cancelled = false
     client
       .start()
-      .then(({ widget, conversation, formNeeded }) => {
+      .then(({ widget, conversation, formNeeded, locale }) => {
         if (cancelled) return
+        setLocale(locale)
         setSettings(widget)
         setFormNeeded(formNeeded)
         setChat(fromConversation(conversation))
@@ -42,6 +46,16 @@ export function App({ client }: { client: ChadderClient }) {
       client.stop()
     }
   }, [client])
+
+  // FR-27: whatever the open panel shows counts as seen.
+  const newest = chat.messages.at(-1)?.id ?? null
+  useEffect(() => {
+    if (open && newest && newest !== lastSeen) {
+      client.markSeen(newest)
+      setLastSeen(newest)
+    }
+  }, [open, newest])
+  const unread = open ? 0 : unreadCount(chat.messages, lastSeen)
 
   useEffect(() => {
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight })
@@ -80,16 +94,17 @@ export function App({ client }: { client: ChadderClient }) {
 
   if (!open) {
     return (
-      <div class={`root ${side}`} style={style}>
-        <button class="launcher" aria-label={t.open} onClick={() => setOpen(true)}>
+      <div class={`root ${side}`} style={style} lang={locale}>
+        <button class="launcher" aria-label={unread ? `${t.open} · ${t.newMessages}: ${unread}` : t.open} onClick={() => setOpen(true)}>
           <ChatIcon />
+          {unread > 0 && <span class="badge">{unread > 9 ? '9+' : unread}</span>}
         </button>
       </div>
     )
   }
 
   return (
-    <div class={`root ${side}`} style={style}>
+    <div class={`root ${side}`} style={style} lang={locale}>
       <div class="panel" role="dialog" aria-label={t.title}>
         <div class="header">
           <div class="titles">
@@ -118,6 +133,7 @@ export function App({ client }: { client: ChadderClient }) {
             </div>
           ) : formNeeded ? (
             <ContactForm
+              t={t}
               fields={settings.anonymousForm}
               onSubmit={async (values) => {
                 const session = await client.start(values)
@@ -128,8 +144,8 @@ export function App({ client }: { client: ChadderClient }) {
             <>
               <div class="spacer" />
               <div class="author">{t.greetingAuthor}</div>
-              <div class="bubble them">{settings.greeting}</div>
-              <Timeline chat={chat} client={client} />
+              <div class="bubble them">{settings.greeting ?? t.greeting}</div>
+              <Timeline chat={chat} client={client} t={t} />
               {chat.status === 'new' && chat.messages.length > 0 && <div class="pill">{t.waiting}</div>}
             </>
           )}
@@ -176,7 +192,15 @@ export function App({ client }: { client: ChadderClient }) {
 }
 
 /** FR-29: contact fields before the first message in anonymous mode. */
-function ContactForm({ fields, onSubmit }: { fields: FormField[]; onSubmit: (values: Record<string, string>) => Promise<void> }) {
+function ContactForm({
+  t,
+  fields,
+  onSubmit,
+}: {
+  t: Texts
+  fields: FormField[]
+  onSubmit: (values: Record<string, string>) => Promise<void>
+}) {
   const [values, setValues] = useState<Record<string, string>>({})
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -221,7 +245,7 @@ function ContactForm({ fields, onSubmit }: { fields: FormField[]; onSubmit: (val
   )
 }
 
-function Timeline({ chat, client }: { chat: ChatState; client: ChadderClient }) {
+function Timeline({ chat, client, t }: { chat: ChatState; client: ChadderClient; t: Texts }) {
   const items: preact.JSX.Element[] = []
   const notesAfter = (id: string | null) =>
     chat.notes.filter((n) => n.afterMessageId === id).map((n) => (
@@ -232,15 +256,15 @@ function Timeline({ chat, client }: { chat: ChatState; client: ChadderClient }) 
   items.push(...notesAfter(null))
   let lastAuthor = ''
   for (const m of chat.messages) {
-    items.push(<MessageView key={m.id} message={m} client={client} showAuthor={m.authorType === 'operator' && lastAuthor !== `op:${m.operatorName}`} />)
+    items.push(<MessageView key={m.id} message={m} client={client} t={t} showAuthor={m.authorType === 'operator' && lastAuthor !== `op:${m.operatorName}`} />)
     lastAuthor = m.authorType === 'operator' ? `op:${m.operatorName}` : m.authorType
     items.push(...notesAfter(m.id))
   }
   return <>{items}</>
 }
 
-function MessageView({ message, client, showAuthor }: { message: Message; client: ChadderClient; showAuthor: boolean }) {
-  if (message.authorType === 'system') return <div class="system">{message.text}</div>
+function MessageView({ message, client, t, showAuthor }: { message: Message; client: ChadderClient; t: Texts; showAuthor: boolean }) {
+  if (message.authorType === 'system') return <div class="system">{systemText(message, t)}</div>
   const mine = message.authorType === 'visitor'
   // A photo without text shows as the photo itself, without a coloured bubble around it.
   const mediaOnly = !message.text && message.attachments.length > 0 && message.attachments.every((a) => IMAGE_TYPES.includes(a.mimeType))

@@ -160,7 +160,12 @@ describe('FR-2 / FR-4: live updates over WebSocket', () => {
 
     await deliver(app, secret, tg.callback(anna, `finish:${c.number}`))
     const closing = await socket.next('message.created')
-    expect(closing.data).toMatchObject({ authorType: 'system', text: expect.stringMatching(/^Anna finished the chat/) })
+    expect(closing.data).toMatchObject({
+      authorType: 'system',
+      systemEvent: 'finished_by_operator',
+      operatorName: 'Anna',
+      text: expect.stringMatching(/^Anna finished the chat/),
+    })
     expect((await socket.next('conversation.finished')).data).toEqual({ conversationId: c.id, by: 'operator' })
     socket.close()
   })

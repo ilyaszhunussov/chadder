@@ -16,10 +16,10 @@ card:
     - { claim: phone_number, label: Phone }
 
 widget:
-  defaultLocale: en        # en | de | fr | it
+  defaultLocale: en        # en | de | fr | it; used when the token has no locale
   position: right          # right | left
   color: "#2563eb"
-  greeting: "Hi! How can we help?"
+  # greeting: "Hi! How can we help?"   # leave out to greet in the visitor's language
   privacyPolicyUrl: https://example.com/privacy
   allowedOrigins: [https://example.com]
 

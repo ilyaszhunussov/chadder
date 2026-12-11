@@ -81,7 +81,8 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
   const widgetSettings = {
     color: config.widget.color,
     position: config.widget.position,
-    greeting: config.widget.greeting,
+    // null: the widget greets in the visitor's language (FR-26).
+    greeting: config.widget.greeting ?? null,
     defaultLocale: config.widget.defaultLocale,
     privacyPolicyUrl: config.widget.privacyPolicyUrl ?? null,
     // FR-29: what to ask before the first message in anonymous mode (empty: no form).
@@ -123,6 +124,8 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       return {
         visitorToken,
         anonymousId,
+        // No token, so no locale: the configured default (FR-26).
+        locale: config.widget.defaultLocale,
         formNeeded: formNeeded(config, visitor.attributes),
         widget: widgetSettings,
         conversation: await getOpenConversationView(db, visitor.id),
@@ -147,6 +150,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     )
     return {
       visitorToken,
+      locale: verified.claims.locale ?? config.widget.defaultLocale,
       formNeeded: false,
       widget: widgetSettings,
       conversation: await getOpenConversationView(db, visitorId),

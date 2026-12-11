@@ -22,8 +22,11 @@ export interface ConversationView {
 export interface MessageView {
   id: string
   authorType: Message['authorType']
-  /** Operator's first name only (FR-28); null for visitor and system messages. */
+  /** Operator's first name only (FR-28): the author, or who finished the chat; otherwise null. */
   operatorName: string | null
+  /** What a system message says, so the widget can show it in the visitor's language (FR-26). */
+  systemEvent: 'finished_by_operator' | 'finished_by_visitor' | null
+  /** In English; the widget shows its own text for a known systemEvent. */
   text: string | null
   attachments: AttachmentView[]
   createdAt: string
@@ -199,10 +202,9 @@ function messageView(
   return {
     id: message.id,
     authorType: message.authorType,
-    operatorName:
-      message.authorType === 'operator' && operatorDisplayName
-        ? (operatorDisplayName.split(/\s+/)[0] ?? null)
-        : null,
+    operatorName: message.authorType !== 'visitor' && operatorDisplayName ? firstName(operatorDisplayName) : null,
+    systemEvent:
+      message.authorType !== 'system' ? null : message.authorId ? 'finished_by_operator' : 'finished_by_visitor',
     text: message.text,
     attachments,
     createdAt: message.createdAt.toISOString(),

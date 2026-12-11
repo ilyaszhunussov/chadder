@@ -37,7 +37,8 @@ const fileSchema = z.object({
       .string()
       .regex(/^#[0-9a-fA-F]{6}$/, 'expected a hex colour like #2563eb')
       .default('#2563eb'),
-    greeting: z.string().default('Hi! How can we help?'),
+    // Left out: the widget greets in the visitor's language (FR-26).
+    greeting: z.string().min(1).optional(),
     privacyPolicyUrl: z.url().optional(),
     allowedOrigins: z.array(origin).min(1, 'list at least one website origin'),
   }),

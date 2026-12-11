@@ -10,7 +10,10 @@ export interface Attachment {
 export interface Message {
   id: string
   authorType: 'visitor' | 'operator' | 'system'
+  /** First name of the operator who wrote it, or who finished the chat (system message). */
   operatorName: string | null
+  /** What a system message says, so it can be shown in the visitor's language (FR-26). */
+  systemEvent: 'finished_by_operator' | 'finished_by_visitor' | null
   text: string | null
   attachments: Attachment[]
   createdAt: string
@@ -28,7 +31,8 @@ export interface Conversation {
 export interface WidgetSettings {
   color: string
   position: 'right' | 'left'
-  greeting: string
+  /** null: greet in the visitor's language. */
+  greeting: string | null
   defaultLocale: string
   privacyPolicyUrl: string | null
   /** Anonymous mode: fields to ask before the first message (FR-29); empty means no form. */
