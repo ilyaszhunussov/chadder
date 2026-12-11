@@ -108,7 +108,10 @@ describe('SC-3 / FR-13: Take chat', () => {
       ],
     })
 
-    const dm = tg.lastSent(anna.id)!
+    const dm = [...tg.messages.entries()]
+      .filter(([key, m]) => key.startsWith(`${anna.id}:`) && m.text.includes(`You took chat #${c.number}`))
+      .map(([, m]) => m as { text: string; reply_markup: any })
+      .at(-1)!
     expect(dm.text).toContain(`You took chat #${c.number}`)
     expect(dm.text).toContain('Name: Jane Doe')
     expect(dm.text).toContain('Jane: Hi! I cannot upload my invoice.')
@@ -123,9 +126,19 @@ describe('SC-3 / FR-13: Take chat', () => {
     await press(anna, `take:${c.number}`)
     await press(ilyas, `take:${c.number}`)
     expect(tg.lastAnswer()).toMatchObject({ text: 'Already taken by @anna', show_alert: true })
+    // The owner is taken to their private chat on it (FR-15).
     await press(anna, `take:${c.number}`)
-    expect(tg.lastAnswer()?.text).toMatch(/already yours/)
+    expect(tg.lastAnswer()?.url).toBe(`https://t.me/chadder_test_bot?start=chat_${c.number}`)
     expect((await load(c.id)).assigneeId).toBe((await operatorOf(anna)).id)
+  })
+
+  it('a press Telegram delivers late still gives the operator the chat in private (FR-13)', async () => {
+    const c = await newConversation()
+    // Telegram refuses to answer a button press older than a few seconds ("query is too old").
+    tg.failures.set('answerCallbackQuery', 1)
+    await press(anna, `take:${c.number}`)
+    expect((await load(c.id)).assigneeId).toBe((await operatorOf(anna)).id)
+    expect(tg.sent(anna.id).some((t) => t.includes(`You took chat #${c.number}`))).toBe(true)
   })
 
   it('two simultaneous presses: exactly one operator gets the conversation', async () => {
@@ -210,7 +223,7 @@ describe('FR-14: Assign (admins only)', () => {
 
     await press(ilyas, `assign_to:${c.number}:${anna.id}`, { chatId: ilyas.id, messageId: list.messageId })
     expect(await load(c.id)).toMatchObject({ status: 'taken', assigneeId: (await operatorOf(anna)).id })
-    expect(tg.lastSent(anna.id)!.text).toContain(`@ilyas assigned chat #${c.number} to you`)
+    expect(tg.sent(anna.id).some((t) => t.includes(`@ilyas assigned chat #${c.number} to you`))).toBe(true)
     expect(tg.lastSent(ilyas.id)!.text).toBe(`✅ Chat #${c.number} assigned to @anna.`)
     expect((await cardText(c.id)).text).toContain('Already taken by @anna')
     expect((await cardText(c.id)).text).toContain('↪️ Assigned by @ilyas')

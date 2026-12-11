@@ -256,8 +256,9 @@ describe('SC-3 / FR-25: Check chat', () => {
     await press(ilyas, `check:${c.number}`)
     await press(ilyas, `check:${c.number}`)
     expect(tg.lastAnswer()?.text).toBe(`You are already watching chat #${c.number}.`)
+    // The assignee is taken to their private chat on it (FR-15).
     await press(anna, `check:${c.number}`)
-    expect(tg.lastAnswer()?.text).toMatch(/already yours/)
+    expect(tg.lastAnswer()?.url).toBe(`https://t.me/chadder_test_bot?start=chat_${c.number}`)
   })
 
   it('Stop watching ends the copies', async () => {

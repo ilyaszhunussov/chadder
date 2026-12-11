@@ -14,6 +14,8 @@ import { assignConversation, findOperator } from './assignment.js'
 import type { MembershipChecker } from './membership.js'
 import { operatorHandle } from './operators.js'
 import { takenMessage } from './taken-message.js'
+import { chatKeyboard } from './chat-keyboard.js'
+import { myOpenChats } from './operator-messages.js'
 import { texts } from './texts.js'
 
 export function isInChat(member: ChatMember): boolean {
@@ -96,6 +98,16 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
     await api
       .sendMessage(successor!.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
       .catch(() => undefined) // they may never have started the bot; the card still shows the owner
+  }
+  // The last handed-over chat is the active one; show it and the chat buttons (FR-15).
+  const mine = await myOpenChats(db, successor!.id)
+  const active = mine.find((c) => c.id === open.at(-1)!.id)
+  if (active) {
+    await api
+      .sendMessage(successor!.tgUserId, texts.switched(active.number, active.visitorName), {
+        reply_markup: await chatKeyboard(db, successor!.id),
+      })
+      .catch(() => undefined)
   }
   await api
     .sendMessage(groupId, texts.leftReassigned(operatorHandle(leaver), open.length, operatorHandle(successor!)))

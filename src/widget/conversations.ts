@@ -82,6 +82,7 @@ export async function findOpenConversation(db: Db, visitorId: string) {
   const [row] = await db
     .select({
       conversation: conversations,
+      assigneeId: operators.id,
       assigneeTgUserId: operators.tgUserId,
       visitorAttributes: visitors.attributes,
     })

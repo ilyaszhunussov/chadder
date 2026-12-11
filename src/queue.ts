@@ -10,7 +10,9 @@ export interface CardSyncJob {
 }
 
 /** Either a visitor message to relay, or a short notice for an operator. */
-export type DmRelayJob = { messageId: string } | { notice: { chatId: number; text: string } }
+export type DmRelayJob =
+  | { messageId: string }
+  | { notice: { chatId: number; text: string; chatButtonsOf?: string } }
 
 export const RETRY = { retryLimit: 20, retryDelay: 2, retryBackoff: true, retryDelayMax: 300 } as const
 
@@ -41,7 +43,7 @@ export interface Outbox {
    * Tell an operator something about a conversation (e.g. "Jane ended chat #142"). Goes
    * through the same per-conversation FIFO, so it arrives after the messages before it.
    */
-  notify(conversationId: string, chatId: number, text: string): Promise<void>
+  notify(conversationId: string, chatId: number, text: string, chatButtonsOf?: string): Promise<void>
 }
 
 export function outbox(boss: PgBoss): Outbox {
@@ -54,8 +56,10 @@ export function outbox(boss: PgBoss): Outbox {
     async relay(conversationId, messageId) {
       await boss.send(DM_RELAY, { messageId } satisfies DmRelayJob, { singletonKey: conversationId })
     },
-    async notify(conversationId, chatId, text) {
-      await boss.send(DM_RELAY, { notice: { chatId, text } } satisfies DmRelayJob, { singletonKey: conversationId })
+    async notify(conversationId, chatId, text, chatButtonsOf) {
+      await boss.send(DM_RELAY, { notice: { chatId, text, chatButtonsOf } } satisfies DmRelayJob, {
+        singletonKey: conversationId,
+      })
     },
   }
 }

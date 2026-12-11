@@ -5,7 +5,8 @@ import { Bot, BotError, InputFile, type Context } from 'grammy'
 import { and, asc, eq, exists, isNull } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { attachments, messages, operators, workspaces } from '../db/schema.js'
+import { attachments, conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
+import { visitorFirstName } from '../identity/visitor-name.js'
 import { cleanFilename, cleanMimeType, MAX_ATTACHMENT_BYTES, saveAttachment } from '../attachments.js'
 import { finishConversation } from '../finish.js'
 import type { Outbox } from '../queue.js'
@@ -31,6 +32,8 @@ import { botRemoved, botReturned, isInChat, memberJoined, memberLeft } from './g
 import { historyPage, packTranscript, periodPicker, transcriptText, type Period } from './history.js'
 import { isWatching, notifyWatchers, unwatch, watch, watcherChats } from './watchers.js'
 import { takenMessage } from './taken-message.js'
+import { chatButtonNumber, chatKeyboard, switchedText } from './chat-keyboard.js'
+import type { OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
 
 export const WEBHOOK_PATH = '/api/telegram/webhook'
@@ -75,6 +78,7 @@ export function createBot({
 }: CreateBotOptions): ChadderBot {
   const bot = new Bot(token, botInfo ? { botInfo } : {})
   const membership = new MembershipChecker(bot.api)
+
 
   // An unhandled error must not fail the webhook: Telegram would resend the same update forever.
   // (bot.catch only covers polling; webhooks need an error boundary.) Log the error type and
@@ -213,7 +217,12 @@ export function createBot({
     await next()
   })
 
-  privateChat.command('start', (ctx) => ctx.reply(texts.welcome(ctx.from.first_name)))
+  privateChat.command('start', async (ctx) => {
+    // Opened from "Take chat" on one's own card: the switch message is already on its way.
+    if (ctx.match.startsWith('chat_')) return
+    const me = (await findOperator(db, workspaceId, ctx.from.id))!
+    await ctx.reply(texts.welcome(ctx.from.first_name), { reply_markup: await chatKeyboard(db, me.id) })
+  })
 
   // FR-22: history lives in the private chat only.
   privateChat.command('history', async (ctx) => {
@@ -232,7 +241,7 @@ export function createBot({
       const chat = chats.find((c) => c.number === wanted)
       if (!chat) return void (await ctx.reply(texts.notYours))
       await setActiveChat(db, me.id, chat.id)
-      return void (await ctx.reply(texts.switched(chat.number, chat.visitorName)))
+      return void (await switchTo(ctx.from.id, me.id, chat))
     }
 
     await ctx.reply(texts.pickChat, {
@@ -258,13 +267,21 @@ export function createBot({
       : (chats.find((c) => c.id === me.activeConversationId) ?? (chats.length === 1 ? chats[0] : undefined))
     if (!chat) return void (await ctx.reply(ctx.match.trim() ? texts.notYours : texts.finishWhich))
     const finished = await finishAsOperator(chat.id, ctx.from)
-    await ctx.reply(finished ? texts.finishedDm(chat.number) : texts.chatFinished)
+    await sendWithChats(ctx.from.id, me.id, finished ? texts.finishedDm(chat.number) : texts.chatFinished)
   })
 
   // FR-15: what an operator writes goes to the visitor of the chosen conversation.
   privateChat.on('message:text', async (ctx) => {
     if (ctx.message.text.startsWith('/')) return void (await ctx.reply(texts.nothingToReply))
     const me = (await findOperator(db, workspaceId, ctx.from.id))!
+    // A chat button under the input field: switch, never send the button text to a visitor.
+    const pressed = chatButtonNumber(ctx.message.text)
+    if (pressed !== undefined) {
+      const chat = (await myOpenChats(db, me.id)).find((c) => c.number === pressed)
+      if (!chat) return void (await sendWithChats(ctx.from.id, me.id, texts.notYours))
+      await setActiveChat(db, me.id, chat.id)
+      return void (await switchTo(ctx.from.id, me.id, chat))
+    }
     const replied = conversationNumberIn(ctx.message.reply_to_message?.text)
     const target = await resolveTarget(db, me, replied)
     if (!target.ok) {
@@ -354,8 +371,20 @@ export function createBot({
   }
   const handleOf = (from: { username?: string; first_name: string }) =>
     from.username ? `@${from.username}` : from.first_name
-  const alert = (ctx: Context, text: string) =>
-    ctx.answerCallbackQuery({ text, show_alert: true })
+  /**
+   * Answers a button press. Telegram refuses this for a press it delivered late ("query is too
+   * old"), e.g. while Chadder restarted. The answer is only a toast, so that must not stop the
+   * rest of the action (the operator would own the chat without getting it in private).
+   */
+  const answer = async (ctx: Context, options: Parameters<Context['answerCallbackQuery']>[0] = {}) => {
+    try {
+      await ctx.answerCallbackQuery(options)
+    } catch (err) {
+      const code = (err as { error_code?: number }).error_code
+      console.error(JSON.stringify({ level: 40, msg: 'button answer refused', code }))
+    }
+  }
+  const alert = (ctx: Context, text: string) => answer(ctx, { text, show_alert: true })
 
   /** Best effort: editing can fail (message too old, no message on the button) and that is fine. */
   const tryTo = async (action: () => Promise<unknown>) => {
@@ -372,7 +401,7 @@ export function createBot({
    */
   const askToStart = async (ctx: Context) => {
     const username = bot.botInfo.username
-    if (username) await ctx.answerCallbackQuery({ url: `https://t.me/${username}?start=team` })
+    if (username) await answer(ctx, { url: `https://t.me/${username}?start=team` })
     else await alert(ctx, texts.startBotFirst)
   }
 
@@ -388,9 +417,36 @@ export function createBot({
   const sendPrivately = async (chatId: number, text: string, extra: Parameters<typeof bot.api.sendMessage>[2] = {}) => {
     try {
       await bot.api.sendMessage(chatId, text, extra)
-    } catch {
-      // The person blocked the bot; nothing else to do here.
+    } catch (err) {
+      // Usually the person blocked the bot. Log Telegram's reason, never the text.
+      const e = err as { error_code?: number; description?: string }
+      console.error(
+        JSON.stringify({ level: 40, msg: 'private message not sent', code: e.error_code, reason: e.description?.slice(0, 120) }),
+      )
     }
+  }
+
+  const visitorNameOf = async (conversationId: string) =>
+    (await db
+      .select({ attributes: visitors.attributes })
+      .from(conversations)
+      .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
+      .where(eq(conversations.id, conversationId))
+      .then((rows) => visitorFirstName(rows[0]?.attributes ?? {})))
+  /** A private message that also brings the operator's chat buttons up to date (FR-15). */
+  const sendWithChats = async (chatId: number, operatorId: string, text: string) =>
+    sendPrivately(chatId, text, { reply_markup: await chatKeyboard(db, operatorId) })
+  /** "Now replying to chat #142 · Jane." with the last messages, and the buttons. */
+  const switchTo = async (chatId: number, operatorId: string, chat: OpenChat) =>
+    sendWithChats(chatId, operatorId, await switchedText(db, chat))
+  /** Pressed "Take chat" or "Check chat" on a card of one's own chat: go to it in the private chat. */
+  const openOwnChat = async (ctx: Context, operatorId: string, conversationId: string) => {
+    const chat = (await myOpenChats(db, operatorId)).find((c) => c.id === conversationId)
+    const username = bot.botInfo.username
+    if (!chat || !username) return void (await alert(ctx, texts.alreadyYours))
+    await setActiveChat(db, operatorId, chat.id)
+    await answer(ctx, { url: `https://t.me/${username}?start=chat_${chat.number}` })
+    await switchTo(ctx.from!.id, operatorId, chat)
   }
 
   handlers.on('callback_query:data', async (ctx) => {
@@ -410,11 +466,11 @@ export function createBot({
         edited = true
       })
       if (!edited) await sendPrivately(ctx.from.id, page.text, { reply_markup: page.reply_markup })
-      return void (await ctx.answerCallbackQuery())
+      return void (await answer(ctx))
     }
 
     const match = /^([a-z_]+):(\d+)(?::(\d+))?$/.exec(ctx.callbackQuery.data)
-    if (!match) return void (await ctx.answerCallbackQuery())
+    if (!match) return void (await answer(ctx))
     const [, action, numberText, extra] = match
     const found = await findConversation(db, workspaceId, Number(numberText))
     if (!found) return void (await alert(ctx, texts.chatNotFound))
@@ -425,9 +481,8 @@ export function createBot({
         if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
         const me = await findOperator(db, workspaceId, ctx.from.id)
         if (!me) return void (await askToStart(ctx))
-        if (assignee) {
-          return void (await alert(ctx, assignee.id === me.id ? texts.alreadyYours : texts.alreadyTaken(operatorHandle(assignee))))
-        }
+        if (assignee?.id === me.id) return void (await openOwnChat(ctx, me.id, conversation.id))
+        if (assignee) return void (await alert(ctx, texts.alreadyTaken(operatorHandle(assignee))))
         const taken = await takeConversation(db, conversation.id, me.id)
         if (!taken) {
           // Someone else won the race (FR-13).
@@ -436,9 +491,10 @@ export function createBot({
         }
         await refreshCard(conversation.id)
         await live.assigneeChanged(conversation.id)
-        await ctx.answerCallbackQuery({ text: texts.tookToast(conversation.number) })
+        await answer(ctx, { text: texts.tookToast(conversation.number) })
         const dm = await takenMessage(db, config, conversation.id, texts.tookDmIntro(conversation.number))
         await sendPrivately(ctx.from.id, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
+        await sendWithChats(ctx.from.id, me.id, texts.switched(conversation.number, await visitorNameOf(conversation.id)))
         await relayWaitingFiles(conversation.id)
         return
       }
@@ -459,7 +515,7 @@ export function createBot({
             ]),
           },
         })
-        return void (await ctx.answerCallbackQuery({ text: texts.assignListSent }))
+        return void (await answer(ctx, { text: texts.assignListSent }))
       }
 
       case 'assign_to': {
@@ -476,7 +532,7 @@ export function createBot({
         await refreshCard(conversation.id)
         await live.assigneeChanged(conversation.id)
         await tryTo(() => ctx.editMessageText(texts.assignDone(conversation.number, operatorHandle(target))))
-        await ctx.answerCallbackQuery()
+        await answer(ctx)
 
         const dm = await takenMessage(
           db,
@@ -485,13 +541,14 @@ export function createBot({
           texts.assignedDmIntro(handleOf(ctx.from), conversation.number),
         )
         await sendPrivately(target.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
+        await sendWithChats(target.tgUserId, target.id, texts.switched(conversation.number, await visitorNameOf(conversation.id)))
         await relayWaitingFiles(conversation.id)
         if (assignee) {
           await db
             .update(operators)
             .set({ activeConversationId: null })
             .where(eq(operators.id, assignee.id))
-          await sendPrivately(assignee.tgUserId, texts.reassignedAway(conversation.number, operatorHandle(target)))
+          await sendWithChats(assignee.tgUserId, assignee.id, texts.reassignedAway(conversation.number, operatorHandle(target)))
         }
         return
       }
@@ -503,8 +560,8 @@ export function createBot({
         await refreshCard(conversation.id)
         await live.assigneeChanged(conversation.id)
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
-        await ctx.answerCallbackQuery({ text: texts.releasedToast })
-        await sendPrivately(ctx.from.id, texts.released(conversation.number))
+        await answer(ctx, { text: texts.releasedToast })
+        await sendWithChats(ctx.from.id, me!.id, texts.released(conversation.number))
         return
       }
 
@@ -513,8 +570,9 @@ export function createBot({
         const chat = me ? (await myOpenChats(db, me.id)).find((c) => c.id === conversation.id) : undefined
         if (!me || !chat) return void (await alert(ctx, texts.notYours))
         await setActiveChat(db, me.id, chat.id)
-        await tryTo(() => ctx.editMessageText(texts.switched(chat.number, chat.visitorName)))
-        return void (await ctx.answerCallbackQuery())
+        await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
+        await answer(ctx)
+        return void (await switchTo(ctx.from.id, me.id, chat))
       }
 
       case 'finish': {
@@ -522,13 +580,14 @@ export function createBot({
         const finished = await finishAsOperator(conversation.id, ctx.from)
         if (!finished) return void (await alert(ctx, texts.notYours))
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
-        await ctx.answerCallbackQuery()
-        await sendPrivately(ctx.from.id, texts.finishedDm(conversation.number))
+        await answer(ctx)
+        const me = (await findOperator(db, workspaceId, ctx.from.id))!
+        await sendWithChats(ctx.from.id, me.id, texts.finishedDm(conversation.number))
         return
       }
 
       case 'history_open': {
-        await ctx.answerCallbackQuery()
+        await answer(ctx)
         await sendTranscript(ctx.from.id, conversation.id)
         return
       }
@@ -538,11 +597,11 @@ export function createBot({
         if (!assignee) return void (await alert(ctx, texts.notTakenYet))
         const me = await findOperator(db, workspaceId, ctx.from.id)
         if (!me) return void (await askToStart(ctx))
-        if (assignee.id === me.id) return void (await alert(ctx, texts.alreadyYours))
+        if (assignee.id === me.id) return void (await openOwnChat(ctx, me.id, conversation.id))
         if (!(await watch(db, conversation.id, me.id))) {
           return void (await alert(ctx, texts.alreadyWatching(conversation.number)))
         }
-        await ctx.answerCallbackQuery()
+        await answer(ctx)
         await sendPrivately(ctx.from.id, texts.watchStarted(conversation.number, operatorHandle(assignee)), {
           reply_markup: {
             inline_keyboard: [[{ text: '🙈 Stop watching', callback_data: `unwatch:${conversation.number}` }]],
@@ -556,13 +615,13 @@ export function createBot({
         const me = await findOperator(db, workspaceId, ctx.from.id)
         if (!me || !(await unwatch(db, conversation.id, me.id))) return void (await alert(ctx, texts.notWatching))
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
-        await ctx.answerCallbackQuery()
+        await answer(ctx)
         await sendPrivately(ctx.from.id, texts.watchStopped(conversation.number))
         return
       }
 
       default:
-        return void (await ctx.answerCallbackQuery())
+        return void (await answer(ctx))
     }
   })
 

@@ -50,6 +50,7 @@ export const texts = {
   notYourChatToReply: (n: number) => `Chat #${n} is not yours any more, so this message was not sent.`,
   pickChat: 'Choose the chat your messages go to:',
   switched: (n: number, visitor: string) => `Now replying to chat #${n} · ${visitor}.`,
+  you: 'You',
   // Finishing (FR-17)
   finishedDm: (n: number) => `✅ Chat #${n} finished.`,
   chatAlreadyFinished: (n: number) => `Chat #${n} is already finished, so this message was not sent.`,

@@ -3,6 +3,7 @@ import { inject } from 'vitest'
 import type { Api } from 'grammy'
 import { buildApp } from '../src/app.js'
 import { syncCard } from '../src/bot/card-sync.js'
+import { sendNotice } from '../src/bot/chat-keyboard.js'
 import { relayVisitorMessage } from '../src/bot/relay.js'
 import type { Config } from '../src/config.js'
 import { createDb, runMigrations, type Db } from '../src/db/client.js'
@@ -67,6 +68,7 @@ export function inlineOutbox(db: Db, api: () => Api, config: Config): Outbox {
   return {
     card: async (id) => void (await syncCard({ db, api: api(), config }, id)),
     relay: async (_conversationId, messageId) => void (await relayVisitorMessage(db, api(), messageId)),
-    notify: async (_conversationId, chatId, text) => void (await api().sendMessage(chatId, text)),
+    notify: async (_conversationId, chatId, text, chatButtonsOf) =>
+      void (await sendNotice(db, api(), { chatId, text, chatButtonsOf })),
   }
 }

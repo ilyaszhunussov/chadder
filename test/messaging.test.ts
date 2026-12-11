@@ -192,7 +192,8 @@ describe('SC-4 / FR-15: operator → visitor', () => {
 
     await deliver(app, secret, tg.callback(anna, `switch:${c1.number}`, { chatId: anna.id, messageId: list.messageId }))
     expect((await operatorOf(anna)).activeConversationId).toBe(c1.id)
-    expect(tg.lastSent(anna.id)!.text).toBe(`Now replying to chat #${c1.number} · Jane.`)
+    // With the last messages of that chat, so it is clear where it stopped.
+    expect(tg.lastSent(anna.id)!.text).toBe(`Now replying to chat #${c1.number} · Jane.\n\nJane: One`)
 
     await write(anna, `/switch ${c2.number}`)
     expect((await operatorOf(anna)).activeConversationId).toBe(c2.id)
@@ -283,7 +284,7 @@ describe('through the send queue', () => {
     // Delivered messages only; failed attempts during the outage are not in the chat.
     const relayed = () =>
       [...tg.messages.entries()]
-        .filter(([key, m]) => key.startsWith(`${anna.id}:`) && m.text.includes(`#${first.number} ·`))
+        .filter(([key, m]) => key.startsWith(`${anna.id}:`) && m.text.startsWith(`<b>#${first.number} ·`))
         .map(([, m]) => m.text)
     await waitFor(() => relayed().length === 5)
     expect(relayed().map((t) => t.split(' ').at(-1))).toEqual(['m1', 'm2', 'm3', 'm4', 'm5'])

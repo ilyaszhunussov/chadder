@@ -290,9 +290,10 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     if (outbox) {
       const tell = async () => {
         await outbox.card(finished.id)
-        if (open.assigneeTgUserId) {
+        if (open.assigneeTgUserId && open.assigneeId) {
           const name = visitorFirstName(open.visitorAttributes)
-          await outbox.notify(finished.id, open.assigneeTgUserId, `🔚 ${name} ended chat #${finished.number}.`)
+          // Also refreshes the assignee's chat buttons: this chat is gone from them (FR-15).
+          await outbox.notify(finished.id, open.assigneeTgUserId, `🔚 ${name} ended chat #${finished.number}.`, open.assigneeId)
         }
         for (const chatId of watching) {
           await outbox.notify(finished.id, chatId, `✅ Chat #${finished.number} finished. Watching stopped.`)

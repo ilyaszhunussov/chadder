@@ -3,6 +3,7 @@ import type { PgBoss } from 'pg-boss'
 import { CARD_SYNC, DM_RELAY, type CardSyncJob, type DmRelayJob } from '../queue.js'
 import { syncCard, type CardSyncDeps } from './card-sync.js'
 import { relayVisitorMessage } from './relay.js'
+import { sendNotice } from './chat-keyboard.js'
 
 const FAST = { pollingIntervalSeconds: 0.5, batchSize: 1 }
 
@@ -12,7 +13,7 @@ export async function startWorkers(boss: PgBoss, deps: CardSyncDeps): Promise<vo
   await boss.work<DmRelayJob>(DM_RELAY, FAST, async ([job]) => {
     const data = job!.data
     if ('notice' in data) {
-      await deps.api.sendMessage(data.notice.chatId, data.notice.text)
+      await sendNotice(deps.db, deps.api, data.notice)
       return 'sent'
     }
     return relayVisitorMessage(deps.db, deps.api, data.messageId)

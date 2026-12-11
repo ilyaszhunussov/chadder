@@ -125,10 +125,11 @@ Bot commands:
 | Command | Where | What it does |
 | --- | --- | --- |
 | `/setup <code>` | Team group | Binds the group to this instance when `<code>` equals `SETUP_CODE`; replies with the siteKey and deletes the message with the code. Another group cannot take over a bound instance |
-| `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24). A member who presses a button before starting the bot is sent to `t.me/<bot>?start=team` instead of an error |
+| `/start` | Private chat | Registers a team member as an operator; non-members are refused (FR-24). A member who presses a button before starting the bot is sent to `t.me/<bot>?start=team` instead of an error. `/start chat_<n>` comes from "Take chat" or "Check chat" on the card of one's own conversation (`t.me/<bot>?start=chat_<n>`); the bot has already switched to #n and sends nothing more |
 | `/history` | Private chat | Period picker for History (FR-22); also in the bot's menu |
 | `/finish [n]` | Private chat | Finishes chat #n, or the active one (or the only one) when no number is given; assignee only (FR-17) |
 | `/switch [n]` | Private chat | Without a number: lists the operator's open chats as buttons. With a number: makes chat #n the active one (FR-15) |
+| `#<n> · <name>` / `✅ #<n> · <name>` | Private chat | Not a command: the text of a chat button under the input field (a persistent reply keyboard). Makes chat #n the active one; never relayed to a visitor (FR-15) |
 
 Watchers (Check chat, FR-25) get copies as `👀 #142 · Jane: <text>` and `👀 #142 · @anna: <text>`; replying to them is refused. History pages edit the message in place; a transcript is plain text, split into up to five messages of 4096 characters, otherwise sent as `chat-<n>.txt`.
 
