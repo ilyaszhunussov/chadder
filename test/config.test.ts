@@ -109,6 +109,20 @@ describe('config loading', () => {
     expect(config.identity.mode).toBe('anonymous')
   })
 
+  it('treats an empty line in .env (VAR=) as not set', () => {
+    const anon = minimal.replace('mode: token', 'mode: anonymous')
+    const config = loadConfig({
+      path: writeConfig(anon),
+      env: { DATABASE_URL: baseEnv.DATABASE_URL, CHADDER_IDENTITY_SECRET: '', TELEGRAM_BOT_TOKEN: '', PORT: '', TZ: '' },
+    })
+    expect(config.env.identitySecret).toBeUndefined()
+    expect(config.env.port).toBe(3000)
+    const missing = errorOf(() =>
+      loadConfig({ path: writeConfig(minimal), env: { DATABASE_URL: baseEnv.DATABASE_URL, CHADDER_IDENTITY_SECRET: '' } }),
+    )
+    expect(missing.issues).toContain('CHADDER_IDENTITY_SECRET: is required when identity.mode is token')
+  })
+
   it('requires the S3 variables when files are stored in S3', () => {
     const s3 = minimal + 'storage:\n  files: s3\n'
     const err = errorOf(() => loadConfig({ path: writeConfig(s3), env: baseEnv }))

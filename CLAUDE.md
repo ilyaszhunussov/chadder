@@ -76,4 +76,5 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `specs/`: specification and contracts.
 
 - `examples/test-site/server.mjs`: a fictional website without dependencies: log in as a test user (one per widget language), the widget loads, and `POST /chadder/identity-token` signs tokens with plain `node:crypto` (task 12). Needs `CHADDER_SITE_KEY` in `.env`.
+- `examples/deploy/`: production `docker-compose.yml` (GHCR image, PostgreSQL, Caddy for HTTPS), `Caddyfile` and `.env.example`, used by the README quick start.
 - `chadder.config.dev.yaml`: config for docker compose (allows the test website's origin); `chadder.config.anonymous.yaml`: the same in anonymous mode (`CHADDER_DEV_CONFIG=./chadder.config.anonymous.yaml docker compose up`, page http://localhost:4000/anonymous); `chadder.config.example.yaml` is the documented example.

@@ -1,0 +1,47 @@
+# Production setup: Chadder, PostgreSQL and Caddy (HTTPS with an automatic certificate).
+# Put this file, Caddyfile, chadder.config.yaml and .env in one folder, then: docker compose up -d
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chadder
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: chadder
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chadder -d chadder"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  chadder:
+    # Pin a version (e.g. :0.1.0) and change it to upgrade; migrations run on start.
+    image: ghcr.io/ilyaszhunussov/chadder:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://chadder:${POSTGRES_PASSWORD}@postgres:5432/chadder
+      CHADDER_CONFIG: /app/chadder.config.yaml
+    volumes:
+      - ./chadder.config.yaml:/app/chadder.config.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on:
+      - chadder
+
+volumes:
+  pgdata:
+  caddy-data:

@@ -123,7 +123,9 @@ export function loadConfig({
   }
 
   const file = fileSchema.safeParse(data ?? {})
-  const vars = envSchema.safeParse(env)
+  // An empty line in .env (VAR=) arrives as an empty string; it means "not set".
+  const setVars = Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''))
+  const vars = envSchema.safeParse(setVars)
   const issues = [
     ...(file.success ? [] : formatIssues(file.error)),
     ...(vars.success ? [] : formatIssues(vars.error)),

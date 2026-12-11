@@ -1,0 +1,5 @@
+# Replace with your domain. Its DNS A record must point to this server;
+# Caddy then gets and renews the HTTPS certificate by itself.
+chat.example.com {
+	reverse_proxy chadder:3000
+}
