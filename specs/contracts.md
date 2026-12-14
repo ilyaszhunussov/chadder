@@ -16,9 +16,9 @@ The `visitorToken` is a JWT that Chadder signs with its own session secret (not 
 
 | Method and path | Input | Result |
 | --- | --- | --- |
-| `POST /api/widget/session` | siteKey, pageUrl and identityToken; in anonymous mode instead `anonymousId` (if this browser has one) and `form` (when submitting the form) | visitorToken (24 h), the widget settings, `formNeeded` and the open conversation with its messages, if any; in anonymous mode also `anonymousId` to keep in localStorage |
+| `POST /api/widget/session` | siteKey, pageUrl (stored without query string and fragment, except `card.pageQueryParams`, FR-34) and identityToken; in anonymous mode instead `anonymousId` (if this browser has one) and `form` (when submitting the form) | visitorToken (24 h), the widget settings, `formNeeded` and the open conversation with its messages, if any; in anonymous mode also `anonymousId` to keep in localStorage |
 | `GET /api/widget/conversation` | visitorToken | Current conversation and its messages (for reconnecting) |
-| `POST /api/widget/messages` | text (up to 4000 characters) and/or attachmentIds (up to 10 own, unused uploads) | `201` with message and conversation. If there is no open conversation, a new one is created |
+| `POST /api/widget/messages` | clientMessageId (a UUID the widget generates per message, FR-31), text (up to 4000 characters) and/or attachmentIds (up to 10 own, unused uploads) | `201` with message and conversation. If there is no open conversation, a new one is created. If this visitor already sent a message with this clientMessageId, `200` with that message and the current conversation, and nothing new is saved |
 | `POST /api/widget/attachments` | One file up to 20 MB as `multipart/form-data` | `201` with `{ attachmentId, filename, mimeType, size }`; send it with `POST /messages` |
 | `GET /api/widget/attachments/:id` | visitorToken | The file, for the visitor who uploaded it or whose conversation it is in. JPEG, PNG, GIF and WebP are served inline; everything else as `application/octet-stream` download with `nosniff` |
 | `POST /api/widget/conversation/end` | visitorToken | `200 { conversation: null }`: the open conversation is finished by the visitor (SC-6); `404 no_open_conversation` if there is none |
@@ -99,9 +99,18 @@ Connect to `/api/widget/ws?token=<visitorToken>` (browsers cannot set headers on
 
 `GET /widget.js` serves the bundle; the widget talks to the origin it was loaded from (or `baseUrl` in `init`). If no session can be started (no valid identity token), the widget stays hidden.
 
+For websites that switch users without a page reload (FR-35):
+
+| Call | What it does |
+| --- | --- |
+| `Chadder.logout()` | Closes the WebSocket, forgets the visitorToken, the messages and the unread count (including what the widget keeps in localStorage), and hides the widget. Call it when the user logs out |
+| `Chadder.init({ … })` again | Starts the widget for the next user. Calling it while a session is open first does what `logout()` does |
+
+The widget also compares every new session with the current one: if a fresh identity token belongs to another user, it drops the previous user's session before showing anything.
+
 ## Telegram → backend
 
-- Webhook: `POST /api/telegram/webhook`. The secret comes in the `X-Telegram-Bot-Api-Secret-Token` header; requests without the right secret get `401`. The secret is derived from the bot token and the workspace's session secret, so there is nothing to configure; Chadder registers the webhook with it on startup when `PUBLIC_URL` is set.
+- Webhook: `POST /api/telegram/webhook`. The secret comes in the `X-Telegram-Bot-Api-Secret-Token` header; requests without the right secret get `401`. The update is saved by `update_id` and the webhook answers `200` only after that; an update already saved is answered `200` and ignored; if it cannot be saved, `500`, so Telegram retries (FR-30). The secret is derived from the bot token and the workspace's session secret, so there is nothing to configure; Chadder registers the webhook with it on startup when `PUBLIC_URL` is set.
 - Required update types: `message`, `callback_query`, `chat_member`, `my_chat_member`.
 - Button data (`callback_data`):
 
@@ -115,7 +124,8 @@ Connect to `/api/widget/ws?token=<visitorToken>` (browsers cannot set headers on
 | `finish:<id>` | Finish conversation |
 | `release:<id>` | Release |
 | `unwatch:<id>` | Stop watching |
-| `switch:<id>` | Pick the conversation plain messages go to (from the /switch list) |
+| `switch:<id>` | Pick the conversation plain messages go to (from the /switch list, or "Switch to #142" in an assignment notice) |
+| `send:<pendingId>:<id>` | "Which chat is this for?": send the waiting message to chat #id (FR-15). `<pendingId>` is the PendingDm id |
 | `history:<today\|7d\|30d\|all>:<page>` | History period and page |
 | `history_open:<id>` | Open a transcript from History |
 
@@ -134,7 +144,7 @@ Bot commands:
 
 Watchers (Check chat, FR-25) get copies as `👀 #142 · Jane: <text>` and `👀 #142 · @anna: <text>`; replying to them is refused. History pages edit the message in place; a transcript is plain text, split into up to five messages of 4096 characters, otherwise sent as `chat-<n>.txt`.
 
-Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`; files arrive as photos (JPEG, PNG, WebP up to 10 MB) or documents with that label as the caption. Photos and documents the operator sends go to the visitor, with the caption as the text; other media (voice, video, stickers) get a note. An operator's text goes to the chat named in the message they reply to (`#142`), otherwise to their active chat; with exactly one open chat it goes there.
+Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`, a text over one Telegram message in parts `#142 · Jane (1/2): <text>`; files arrive as photos (JPEG, PNG, WebP up to 10 MB) or documents with that label as the caption, and a text that does not fit into the caption follows as its own messages (FR-33). Photos and documents the operator sends go to the visitor, with the caption as the text; other media (voice, video, stickers) get a note. Where an operator's message goes is set by FR-15: a reply goes to the conversation of the replied message (looked up in DmMessage, never parsed from the text); a plain message goes to the active conversation; otherwise the bot asks "Which chat is this for?".
 
 ## Website → Chadder (identity token)
 

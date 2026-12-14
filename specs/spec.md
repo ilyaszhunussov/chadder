@@ -156,10 +156,14 @@ Telegram cannot show a button to only some members of a group. So everyone sees 
 | --- | --- | --- |
 | Operator took the conversation | Operator's DM | You took chat #142 with Jane Doe (Acme GmbH). Just reply here — the visitor sees your messages in the widget. [✅ Finish conversation] [↩️ Release] |
 | Operator switched chats (button under the input field, /switch, or their own card) | Operator's DM | Now replying to chat #142 · Jane. and the last three messages of the chat |
-| Visitor message | Operator's DM | #142 · Jane: \<text> |
+| Visitor message | Operator's DM | #142 · Jane: \<text>; a long one in parts: #142 · Jane (1/2): \<text> |
 | Attempt to take a taken conversation | Alert | Already taken by @ilyas |
 | Non-admin pressed "Assign" | Alert | Only chat admins can assign chats |
-| Admin assigned the conversation | New and previous operator | @admin assigned chat #142 to you. / Chat #142 was reassigned to @anna. |
+| Admin assigned the conversation | New and previous operator | @admin assigned chat #142 to you. [💬 Switch to #142] / Chat #142 was reassigned to @anna. |
+| Operator's message has no clear target (FR-15) | Operator's DM | Which chat is this for? [#142 · Jane] [#143 · Marco] |
+| Operator wrote to a chat that is no longer theirs | Operator's DM | Not sent: chat #142 was reassigned to @anna. (or: chat #142 is finished.) |
+| Operator's message could not be handled (FR-30) | Operator's DM | ⚠️ Your message to #142 was not sent. Please send it again. |
+| Assignee cannot be reached (FR-32) | Team chat | ⚠️ Couldn't reach @ilyas in private chat. Chat #142 is free again. |
 | Operator finished the conversation | Visitor, in the widget | Ilyas finished the chat. Thanks for reaching out! If you need anything else, just write — we'll start a new chat. |
 | Visitor pressed "End chat" | Visitor, in the widget (confirmation) | End this chat? You can always start a new one. [End chat] [Cancel] |
 | Visitor ended the conversation | Visitor, in the widget | Chat ended. Thanks! Need anything else? Just send a new message. |
@@ -218,6 +222,7 @@ A Telegram message holds up to 4096 characters. A long transcript is split into 
 - **FR-3.** In identity-token mode a conversation is bound to the user ID (`sub`), not to the browser. After clearing the browser or on another device, the widget shows the open conversation with its transcript (SC-7). In anonymous mode it is bound to the browser through a token in localStorage.
 - **FR-4.** The visitor sees a status: "Waiting for an operator…" or "You're chatting with \<name>".
 - **FR-5.** The widget has an "End chat" button with a confirmation. It ends the conversation from the visitor's side (SC-6).
+- **FR-35.** The widget never shows one user's conversation to another, also on websites that switch users without reloading the page. `Chadder.logout()` closes the connection, forgets the session, the messages and the unread count, and hides the widget; `Chadder.init()` can then be called again for the next user. If a fresh identity token belongs to a different user (`sub`) than the current session, the widget drops the previous user's session the same way before showing anything.
 - **FR-26.** Widget texts use the language from `locale` in the token (en, de, fr, it), or `widget.defaultLocale` if it is missing or not one of these (always the default in anonymous mode). This includes the closing messages and, when `widget.greeting` is not set in the config, the greeting; a greeting set in the config is shown as written. The team-facing bot speaks English.
 - **FR-27.** If an operator replied while the visitor was away, the widget button shows an unread badge with the number of replies. A reply counts as read once the visitor has had the widget open while it was there, or wrote after it; the browser remembers the last message seen (localStorage), so the badge survives reloads. No emails are sent.
 - **FR-28.** The visitor sees the operator by first name only (from Telegram), without last name or username. The widget links to the site's privacy policy. Colour, screen corner and greeting are set in the config.
@@ -228,11 +233,12 @@ How the visitor is identified is described in "Visitor identification"; what the
 
 - **FR-6.** Card fields are set in `card.fields`: token claim, label and order. In anonymous mode the card shows the form fields.
 - **FR-7.** If the token lacks a claim listed in `card.fields`, that line is not shown on the card. On an invalid or expired token the widget requests a new one via `getIdentityToken`. If that one also fails verification, no conversation is created and an error without personal data is logged.
+- **FR-34.** The page address is stored and shown without its query string and fragment (`/cars/123`, not `/cars/123?session=…#top`), because they can hold data the team should not see. Query parameters listed in `card.pageQueryParams` are kept; the list is empty by default.
 - **FR-29.** In anonymous mode, before the first message the widget shows the form from `identity.anonymousForm`. Required fields are validated, by the widget and by Chadder, which refuses messages until they are given; values are trimmed to 200 characters, fields whose key contains "email" must be an email address. An empty field list means no form. The browser is remembered by a random `anonymousId` that Chadder issues and the widget keeps in localStorage, so the conversation survives reloads and the 24-hour session; a cleared browser starts as a new visitor. `card.fields` is not used in this mode: the card shows the form fields (FR-6).
 
 ### Notifications and the card
 
-- **FR-9.** One card is created per conversation, not per message: on the first message of a new conversation. The format is in "Card and bot messages": the "New chat!" header, the fields from FR-6, the first message (up to 500 characters) and the website page.
+- **FR-9.** One card is created per conversation, not per message: on the first message of a new conversation. The format is in "Card and bot messages": the "New chat!" header, the fields from FR-6, the first message (up to 500 characters) and the website page (FR-34).
 - **FR-10.** A new conversation's card has "Take chat" and "Assign" buttons. Once taken, the header shows "Already taken by @username" and "Take chat" becomes "Check chat" (FR-25). "Assign" works for admins only: the role is checked with `getChatMember` on press, others get an alert refusal.
 - **FR-11.** When the status changes, the bot edits the card instead of posting a new message, to keep the chat clean.
 - **FR-12.** New visitor messages in a conversation without an assignee do not create cards; they update the existing card: the counter and the visitor's last five messages (each cut at 300 characters, with "… 3 earlier messages" above them when there are more), so the team sees what it is about before taking it. "👁 View chat" on a new card sends the whole conversation so far to the presser's private chat without taking it. Once taken, the card shows only the first message again.
@@ -240,8 +246,15 @@ How the visitor is identified is described in "Visitor identification"; what the
 ### Conversations and messaging
 
 - **FR-13.** Any member of the team chat can take a conversation. Assignment is atomic: the first request wins. Another operator cannot grab a taken conversation.
-- **FR-14.** An admin presses "Assign" and the bot sends them the list of operators in their private chat; the admin picks one there. The current assignee's consent is not needed; both get a DM notification. Telegram does not give bots the full member list, so the list contains team members who have started the bot at least once (/start). A member who has not started the bot cannot take chats either: the bot asks them to press Start first, because it cannot write to them otherwise.
-- **FR-15.** The assignee talks to the visitor in a private chat with the bot. With several conversations, a reply goes to the one whose message they replied to, or to the active one. The active one is the last taken or switched to; with exactly one open conversation, plain messages go there. Buttons under the input field of the private chat form a small menu, and their texts are never sent to a visitor. For the active conversation they show its actions: "🏁 Finish chat #142" (asks "Yes, finish" / "Keep" first), "↩️ Release chat #142" and, only with several open conversations, "⬅️ All chats (3)". The list shows one button per open conversation ("✅ #142 · Jane", the mark on the active one); picking one makes it active and shows its actions. A newly taken or assigned conversation opens with its actions; when the active one is finished or released, the menu shows the one left, or the list if several are left, and disappears when none is open. The input field names who the message goes to ("Message to Jane (#142)"). /switch does the same as the list. Switching shows the last three messages of that conversation. Pressing "Take chat" or "Check chat" on the card of one's own conversation switches to it and opens the private chat with the bot. Visitor messages reach the operator in the order they were written.
+- **FR-14.** An admin presses "Assign" and the bot sends them the list of operators in their private chat; the admin picks one there. The current assignee's consent is not needed; both get a DM notification. Being assigned a conversation does not change where the new assignee's messages go (FR-15): the notification has a button to switch to it. Telegram does not give bots the full member list, so the list contains team members who have started the bot at least once (/start). A member who has not started the bot cannot take chats either: the bot asks them to press Start first, because it cannot write to them otherwise.
+- **FR-15.** The assignee talks to the visitor in a private chat with the bot. A message from the operator must never reach the wrong visitor, so where it goes follows these rules:
+  - **Reply.** A reply (swipe or Reply) goes to the conversation of the message replied to, whatever that message is: text, photo, file, the "You took chat" message, a notice, or the operator's own earlier message. The bot remembers which conversation each message in the private chat belongs to; it does not read the number from the text.
+  - **Plain message.** A message that is not a reply goes to the active conversation.
+  - **Active conversation.** Only the operator's own action makes a conversation active: taking it, switching to it (the list, /switch, their own card), or finishing or releasing the active one when exactly one other is left. An assignment by an admin, a handover (FR-19) or a visitor message never changes it. When the active conversation stops being the operator's through someone else (the visitor ended it, an admin reassigned it, a handover), there is no active conversation until the operator picks one.
+  - **When the target is unclear, nothing is sent.** If a plain message has no active conversation, or the replied message belongs to no conversation, the bot does not send it and asks "Which chat is this for?" with a button per open conversation. Pressing one sends that very message (text, photo or file) there, so nothing has to be typed again; the message waits for 24 hours. With no open conversations the bot says so. If the replied message belongs to a conversation that is no longer the operator's, the bot says why (finished, reassigned to @anna) and does not offer to send it elsewhere.
+  - **Checked when saved.** A message, or a file that has finished downloading, is saved only if at that moment the conversation is still taken by this operator; otherwise it is not sent and the bot says why. After a release, an assignment or the end of a conversation, the previous assignee cannot send anything to it.
+
+  Buttons under the input field of the private chat form a small menu, and their texts are never sent to a visitor. For the active conversation they show its actions: "🏁 Finish chat #142" (asks "Yes, finish" / "Keep" first), "↩️ Release chat #142" and, only with several open conversations, "⬅️ All chats (3)". The list shows one button per open conversation ("✅ #142 · Jane", the mark on the active one); picking one makes it active and shows its actions. A conversation the operator takes opens with its actions; an assigned one is added to the list without becoming active. When the operator finishes or releases the active one, the one left becomes active, or the list is shown if several are left; when it stops being theirs through someone else, the list is shown. The menu disappears when no conversation is open. The input field names who the message goes to ("Message to Jane (#142)"). /switch does the same as the list. Switching shows the last three messages of that conversation. Pressing "Take chat" or "Check chat" on the card of one's own conversation switches to it and opens the private chat with the bot. Visitor messages reach the operator in the order they were written, in full (FR-33).
 - **FR-16.** Text, photos and files up to 20 MB are supported both ways. Files a visitor sends before the conversation is taken show as "📎" on the card and reach the operator when they take it. Files are stored in PostgreSQL; S3 storage is planned but not available yet (`storage.files: s3` is refused at startup).
 - **FR-17.** The assignee ends the conversation with "Finish conversation" (or /finish) or returns it to the shared pool with "Release". Finishing removes all watchers (FR-25) and the card loses its buttons.
 - **FR-18.** A finished conversation is never reopened. The visitor's next message creates a new conversation and a new card that links to the previous one.
@@ -250,7 +263,11 @@ How the visitor is identified is described in "Visitor identification"; what the
 
 - **FR-19.** If an operator leaves or is removed from the group, their unfinished conversations go to the chat owner (or, if the owner is not a person, to the first admin from `getChatAdministrators`). The bot learns about it from the `chat_member` update, which requires the bot to be a group admin (SC-8). If there is no human admin at all, the conversations go back to the shared pool. The person who left stops watching; if they rejoin, they can take chats again.
 - **FR-20.** All conversations and messages are stored in Chadder's database; Telegram only displays them. If the bot is removed from the group (`my_chat_member` update), the widget keeps accepting messages and no cards are attempted. When the bot returns, it posts a summary and reposts the cards of unfinished conversations as new cards below it (SC-9).
-- **FR-21.** If Telegram is temporarily unavailable, messages are not lost: they wait in the send queue and are retried.
+- **FR-21.** Nothing is lost silently. A visitor message and the job that delivers it to Telegram (the card or the relay to the assignee) are saved in one transaction: a message the widget got `201` for always reaches Telegram once Telegram and the database are available, also after a restart. If Telegram is temporarily unavailable, messages wait in the send queue and are retried.
+- **FR-30.** Every update from Telegram is saved by its `update_id` before the webhook answers, and handled from there. If it cannot be saved (the database is unavailable), the webhook answers with an error and Telegram sends it again. A failed handling is retried; an update that arrives twice is handled once, so the visitor never gets a message twice. If an operator's message still cannot be handled after the retries, the bot tells the operator it was not sent.
+- **FR-31.** The widget gives every message an ID it generates (`clientMessageId`). Sending a message with an ID that is already saved returns the saved message instead of creating a second one, so resending after a lost connection makes no duplicate.
+- **FR-32.** The private message an operator gets on taking or being assigned a conversation (SC-3) goes through the send queue with retries, like visitor messages. If the assignee cannot be reached (they blocked the bot, or messages to them still fail after 10 minutes of retries), the conversation goes back to "New", the card shows it, and the group gets "⚠️ Couldn't reach @ilyas in private chat. Chat #142 is free again." Whoever takes it next gets everything the visitor wrote.
+- **FR-33.** The operator always gets the visitor's full text. A relayed message longer than one Telegram message is split into parts labelled "#142 · Jane (1/2):"; when a file's text does not fit into its caption, the text follows in its own messages. The "You took chat" message never drops the start of the conversation: the conversation so far is sent before it as a transcript, split as in FR-23. The card keeps its short previews (FR-9, FR-12).
 
 ### History and watching
 
@@ -261,7 +278,7 @@ How the visitor is identified is described in "Visitor identification"; what the
 
 ## Data model and statuses
 
-The model has seven entities and is stored in PostgreSQL. Chadder's database is the single source of truth: history does not depend on what is left in Telegram. `workspace_id` is there from the start so that a multi-tenant mode can be added later.
+The model has ten entities and is stored in PostgreSQL. Chadder's database is the single source of truth: history does not depend on what is left in Telegram. `workspace_id` is there from the start so that a multi-tenant mode can be added later.
 
 | Entity | Key fields |
 | --- | --- |
@@ -269,9 +286,12 @@ The model has seven entities and is stored in PostgreSQL. Chadder's database is 
 | Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at |
 | Operator | id, workspace_id, tg_user_id, tg_username, display_name, active_conversation_id, left_group_at |
 | Conversation | id, number, workspace_id, visitor_id, status, assignee_id, assignment_note (how the assignee got it, shown on the card), finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, created_at, finished_at |
-| Message | id, conversation_id, author_type (visitor / operator / system), author_id, text, tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |
+| Message | id, conversation_id, author_type (visitor / operator / system), author_id, text, client_message_id (visitor messages, unique per visitor, FR-31), tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |
 | Watcher | id, conversation_id, operator_id, created_at (watchers from Check chat; deleted on Stop watching and when the conversation ends) |
 | Attachment | id, message_id (empty until the message is sent), filename, mime_type, size, data (bytea when `storage.files: postgres`) or s3_key (when s3) |
+| DmMessage | tg_chat_id, tg_message_id, conversation_id: which conversation each message in an operator's private chat belongs to (relayed messages and files, notices, the "You took chat" message, the operator's own messages); used for replies (FR-15) |
+| PendingDm | id, operator_id, text, tg_file_id, file_kind (photo / document), created_at: a message waiting for "Which chat is this for?" (FR-15); deleted when sent or after 24 hours |
+| TelegramUpdate | update_id, payload, received_at, handled_at: updates saved before the webhook answers (FR-30); the payload is deleted once handled, the id is kept for 7 days to drop repeats |
 
 **Conversation statuses:**
 
@@ -432,6 +452,20 @@ The first version is done when every item passes on a test website with the widg
 - [ ] The widget shows texts in the language from `locale` and an unread badge (FR-26, FR-27).
 - [ ] Logs contain no names, emails, phone numbers or message texts, and the service makes no requests anywhere except Telegram and its own database (and S3, if enabled).
 
+### Release 0.2: reliability
+
+- [ ] A reply to a visitor's photo or file in the private chat goes to that visitor's conversation, whatever conversation is active (FR-15).
+- [ ] Being assigned a conversation while typing to another one does not change where the message goes. A message with no clear target is not sent; the bot asks which chat it is for and sends that same message to the chosen one (FR-14, FR-15).
+- [ ] After a release, an assignment or the end of a conversation, nothing the previous assignee sends reaches the visitor, including a file that was still downloading (FR-15).
+- [ ] A message the widget got `201` for reaches Telegram, also when Chadder restarts right after accepting it (FR-21).
+- [ ] An operator message sent while the database is unavailable reaches the visitor once it is back, or the operator is told it was not sent. The same update delivered twice gives one message (FR-30).
+- [ ] Sending the same message twice from the widget (same `clientMessageId`) saves one message (FR-31).
+- [ ] If the assignee has blocked the bot, the conversation goes back to "New" and the group is told (FR-32).
+- [ ] A 4,000-character first message and a photo with a 4,000-character text reach the operator in full, also in the "You took chat" message (FR-33).
+- [ ] The card shows the page without query string and fragment (FR-34).
+- [ ] After `Chadder.logout()` and a login as another user without a reload, the widget shows nothing of the first user (FR-35).
+- [ ] All of the above, checked end to end with a real bot, two operators and two visitors, in Telegram on desktop and on a phone.
+
 ## Work plan
 
 The agent works through the tasks in order, one per session: task → tests → review → commit. Tasks 2–10 are verified without the widget, using HTTP requests and a test bot in a test group. The whole product is built and tested on mock data: the test website from task 12 issues identity tokens for fictional users.
@@ -455,6 +489,23 @@ The agent works through the tasks in order, one per session: task → tests → 
 | 15 | Widget localization (en, de, fr, it), unread badge, operator name, privacy policy, colour and position | FR-26, FR-27, FR-28 | Test website with tokens in different locales |
 | 16 | README: quick start (BotFather → group → docker compose up → /setup → script on the site), token examples in Node.js and PHP, a section on data and Telegram, example config | — | Someone with no context follows the README, deploys an instance and gets the first card |
 | 17 | Releases: build the Docker image in GitHub Actions and publish it to GHCR on a version tag | — | Tag v0.1.0 publishes ghcr.io/\<owner>/chadder:0.1.0 |
+
+### Release 0.2: reliability
+
+The same way of working: one task per session, tests first. The order puts what can send a message to the wrong visitor first, and removes duplicates (task 19) before adding retries anywhere else.
+
+| # | Task | Covers | How to verify |
+| --- | --- | --- | --- |
+| 18 | Reply routing: DmMessage for every message in the private chat; no switching on assignment or handover; "Which chat is this for?" with PendingDm; the check when saved | FR-14, FR-15 | Tests: reply to a photo, a file and a notice; assignment while typing; a file finishing its download after a reassignment |
+| 19 | Telegram updates: save before answering, handle from the queue, drop repeats, retry, tell the operator on final failure | FR-30 | Tests: the same update twice gives one message; a database failure during handling is recovered |
+| 20 | Visitor message and its delivery job in one transaction; `clientMessageId` in the widget and the API | FR-21, FR-31 | Tests: no accepted message without a job; a resend with the same ID gives one message |
+| 21 | Unreachable assignee: the "You took chat" message through the queue; back to "New" and a notice in the group | FR-32 | Tests: blocked bot, failures for 10 minutes |
+| 22 | Full texts: long relays in parts, text after a file, the conversation so far before "You took chat" | FR-33 | Tests: a 4,000-character message, a photo with a long text, a long first message |
+| 23 | Page address without query string and fragment; `card.pageQueryParams` | FR-34 | Tests: the card and the database keep only the path and the allowed parameters |
+| 24 | Switching users on the website: `Chadder.logout()`, `init()` again, reset on a token for another user | FR-35 | Logout and a login as another user without a reload show nothing of the first |
+| 25 | Release 0.2.0 and the end-to-end check | Release 0.2 criteria | Every item of "Release 0.2: reliability" passes with a real bot |
+
+Planned next, each with its spec written before it starts: **0.3**, the widget (sending, sent and failed states with retry, End chat errors, a full resync after reconnecting), the last finished conversation in the widget, and files for the next assignee; **0.4**, the conversation's context from the website, the conversation queue in Telegram, reminders and working hours.
 
 ## Open questions
 
