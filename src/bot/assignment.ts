@@ -52,7 +52,8 @@ export async function assignConversation(db: Db, conversationId: string, operato
     .set({ status: 'taken', assigneeId: operatorId, assignmentNote: note })
     .where(and(eq(conversations.id, conversationId), ne(conversations.status, 'finished')))
     .returning()
-  if (assigned) await setActive(db, operatorId, conversationId)
+  // FR-14, FR-15: being assigned a chat does not change where the operator's messages go.
+  if (assigned) await stopWatching(db, operatorId, conversationId)
   return assigned
 }
 
@@ -78,9 +79,14 @@ export async function releaseConversation(db: Db, conversationId: string, operat
   return released
 }
 
-/** The conversation an operator's plain replies go to (FR-15). The new owner stops watching it. */
+/** The conversation an operator's plain replies go to (FR-15): set when they take it themselves. */
 async function setActive(db: Db, operatorId: string, conversationId: string) {
   await db.update(operators).set({ activeConversationId: conversationId }).where(eq(operators.id, operatorId))
+  await stopWatching(db, operatorId, conversationId)
+}
+
+/** The new owner of a chat no longer watches it (FR-25). */
+async function stopWatching(db: Db, operatorId: string, conversationId: string) {
   await db
     .delete(watchers)
     .where(and(eq(watchers.conversationId, conversationId), eq(watchers.operatorId, operatorId)))

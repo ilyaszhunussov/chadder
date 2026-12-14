@@ -7,7 +7,7 @@ import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { attachments, conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
-import { cleanFilename, cleanMimeType, MAX_ATTACHMENT_BYTES, saveAttachment } from '../attachments.js'
+import { cleanFilename, cleanMimeType, MAX_ATTACHMENT_BYTES } from '../attachments.js'
 import { finishConversation } from '../finish.js'
 import type { Outbox } from '../queue.js'
 import { noLive, type Live } from '../widget/live.js'
@@ -18,15 +18,21 @@ import {
   findOperator,
   releaseConversation,
   takeConversation,
+  type Operator,
 } from './assignment.js'
 import { MembershipChecker } from './membership.js'
 import { operatorHandle } from './operators.js'
 import {
-  addOperatorMessage,
-  conversationNumberIn,
+  afterOwnClose,
   myOpenChats,
+  rememberDm,
   resolveTarget,
+  restorePending,
+  saveOperatorMessage,
+  savePending,
   setActiveChat,
+  takePending,
+  type TargetResult,
 } from './operator-messages.js'
 import { botRemoved, botReturned, isInChat, memberJoined, memberLeft } from './group-events.js'
 import { historyPage, packTranscript, periodPicker, transcriptText, type Period } from './history.js'
@@ -53,6 +59,15 @@ export interface CreateBotOptions {
   downloadFile?: (filePath: string) => Promise<Buffer>
   /** Skips the getMe call; used by tests. */
   botInfo?: NonNullable<NonNullable<ConstructorParameters<typeof Bot>[1]>['botInfo']>
+}
+
+/** A photo or file an operator sent, as Telegram describes it. */
+interface OperatorTgFile {
+  fileId: string
+  kind: 'photo' | 'document'
+  fileName: string | null
+  mimeType: string | null
+  size: number
 }
 
 export interface ChadderBot {
@@ -93,13 +108,14 @@ export function createBot({
     return ws!
   }
 
-  /** Why a reply to chat #n was not sent: it is finished, or someone else has it now. */
+  /** Why a message to chat #n was not sent: it is finished, or someone else has it now (FR-15). */
   const whyNotSent = async (n: number, me: { id: string }) => {
     const found = await findConversation(db, workspaceId, n)
     if (found?.conversation.status === 'finished') return texts.chatAlreadyFinished(n)
     if (found?.assignee && (await isWatching(db, found.conversation.id, me.id))) {
       return texts.onlyWatching(n, operatorHandle(found.assignee))
     }
+    if (found?.assignee && found.assignee.id !== me.id) return texts.reassignedNotSent(n, operatorHandle(found.assignee))
     return texts.notYourChatToReply(n)
   }
 
@@ -131,6 +147,7 @@ export function createBot({
       operatorFirstName: from.first_name,
     })
     if (finished) {
+      await afterOwnClose(db, me.id)
       await live.messageCreated(conversationId, finished.closingMessageId)
       await live.finished(conversationId, 'operator')
       await outbox?.card(conversationId)
@@ -270,75 +287,47 @@ export function createBot({
     await sendWithChats(ctx.from.id, me.id, finished ? texts.finishedDm(chat.number) : texts.chatFinished)
   })
 
-  // FR-15: what an operator writes goes to the visitor of the chosen conversation.
+  // FR-15: what an operator writes goes to the visitor of the chosen conversation, or nowhere.
   privateChat.on('message:text', async (ctx) => {
     if (ctx.message.text.startsWith('/')) return void (await ctx.reply(texts.nothingToReply))
     const me = (await findOperator(db, workspaceId, ctx.from.id))!
     // A button under the input field: never send its text to a visitor.
     const pressed = pressedButton(ctx.message.text)
     if (pressed) return void (await onMenuButton(ctx.from, me.id, pressed))
-    const replied = conversationNumberIn(ctx.message.reply_to_message?.text)
-    const target = await resolveTarget(db, me, replied)
+    const target = await resolveTarget(db, me, ctx.chat.id, ctx.message.reply_to_message?.message_id)
     if (!target.ok) {
-      if (target.reason === 'not_yours' && replied !== undefined) {
-        return void (await ctx.reply(await whyNotSent(replied, me)))
-      }
-      const open = await myOpenChats(db, me.id)
-      return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
+      return notSent(ctx.chat.id, me, target, { tgMessageId: ctx.message.message_id, text: ctx.message.text })
     }
-    const sent = await addOperatorMessage(db, {
-      conversationId: target.chat.id,
-      operatorId: me.id,
-      text: ctx.message.text,
-      tgMessageId: ctx.message.message_id,
-    })
-    await live.messageCreated(target.chat.id, sent.id)
-    await copyToWatchers(target.chat.id, target.chat.number, operatorHandle(me), ctx.message.text)
+    await sendTextAs(me, target.chat, ctx.message.text, ctx.chat.id, ctx.message.message_id)
   })
 
   // FR-16: photos and files from the operator go to the visitor; the caption is the text.
   privateChat.on(['message:photo', 'message:document'], async (ctx) => {
     const me = (await findOperator(db, workspaceId, ctx.from.id))!
-    const replied = conversationNumberIn(ctx.message.reply_to_message?.text ?? ctx.message.reply_to_message?.caption)
-    const target = await resolveTarget(db, me, replied)
-    if (!target.ok) {
-      if (target.reason === 'not_yours' && replied !== undefined) {
-        return void (await ctx.reply(await whyNotSent(replied, me)))
-      }
-      const open = await myOpenChats(db, me.id)
-      return void (await ctx.reply(open.length === 0 ? texts.noOpenChats : texts.noActiveChat))
-    }
-
     const photo = ctx.message.photo?.at(-1) // the largest size
     const doc = ctx.message.document
-    const fileId = photo?.file_id ?? doc!.file_id
-    const size = photo?.file_size ?? doc?.file_size ?? 0
-    if (size > MAX_ATTACHMENT_BYTES) return void (await ctx.reply(texts.fileTooLarge))
-
-    let data: Buffer
-    try {
-      const file = await ctx.api.getFile(fileId)
-      data = await downloadFile(file.file_path!)
-    } catch {
-      return void (await ctx.reply(texts.fileFailed))
+    const file: OperatorTgFile = {
+      fileId: photo?.file_id ?? doc!.file_id,
+      kind: photo ? 'photo' : 'document',
+      fileName: photo ? null : (doc!.file_name ?? null),
+      mimeType: photo ? 'image/jpeg' : (doc!.mime_type ?? null),
+      size: photo?.file_size ?? doc?.file_size ?? 0,
     }
-    if (data.length > MAX_ATTACHMENT_BYTES) return void (await ctx.reply(texts.fileTooLarge))
-
-    const message = await addOperatorMessage(db, {
-      conversationId: target.chat.id,
-      operatorId: me.id,
-      text: ctx.message.caption ?? null,
-      tgMessageId: ctx.message.message_id,
-    })
-    const saved = await saveAttachment(db, {
-      filename: photo ? `photo-${ctx.message.message_id}.jpg` : cleanFilename(doc!.file_name),
-      mimeType: photo ? 'image/jpeg' : cleanMimeType(doc!.mime_type),
-      data,
-      messageId: message.id,
-    })
-    await live.messageCreated(target.chat.id, message.id)
-    const body = [ctx.message.caption ?? '', `📎 ${saved.filename}`].filter(Boolean).join(' ')
-    await copyToWatchers(target.chat.id, target.chat.number, operatorHandle(me), body)
+    if (file.size > MAX_ATTACHMENT_BYTES) return void (await ctx.reply(texts.fileTooLarge))
+    const caption = ctx.message.caption ?? null
+    const target = await resolveTarget(db, me, ctx.chat.id, ctx.message.reply_to_message?.message_id)
+    if (!target.ok) {
+      return notSent(ctx.chat.id, me, target, {
+        tgMessageId: ctx.message.message_id,
+        text: caption,
+        tgFileId: file.fileId,
+        fileKind: file.kind,
+        fileName: file.fileName,
+        mimeType: file.mimeType,
+        fileSize: file.size,
+      })
+    }
+    await sendFileAs(me, target.chat, file, caption, ctx.chat.id, ctx.message.message_id)
   })
 
   privateChat.on('message', (ctx) => ctx.reply(texts.unsupportedMedia))
@@ -409,15 +398,27 @@ export function createBot({
     }
   }
 
-  const sendPrivately = async (chatId: number, text: string, extra: Parameters<typeof bot.api.sendMessage>[2] = {}) => {
+  /**
+   * A private message; returns its id, or undefined if Telegram refused it. With a conversation,
+   * a reply to it is routed there (FR-15).
+   */
+  const sendPrivately = async (
+    chatId: number,
+    text: string,
+    extra: Parameters<typeof bot.api.sendMessage>[2] = {},
+    conversationId?: string,
+  ): Promise<number | undefined> => {
     try {
-      await bot.api.sendMessage(chatId, text, extra)
+      const sent = await bot.api.sendMessage(chatId, text, extra)
+      if (conversationId) await rememberDm(db, chatId, sent.message_id, conversationId)
+      return sent.message_id
     } catch (err) {
       // Usually the person blocked the bot. Log Telegram's reason, never the text.
       const e = err as { error_code?: number; description?: string }
       console.error(
         JSON.stringify({ level: 40, msg: 'private message not sent', code: e.error_code, reason: e.description?.slice(0, 120) }),
       )
+      return undefined
     }
   }
 
@@ -429,13 +430,99 @@ export function createBot({
       .where(eq(conversations.id, conversationId))
       .then((rows) => visitorFirstName(rows[0]?.attributes ?? {})))
   /** A private message that also brings the operator's buttons up to date (FR-15). */
-  const sendWithChats = async (chatId: number, operatorId: string, text: string, view?: View) =>
-    sendPrivately(chatId, text, { reply_markup: await chatKeyboard(db, operatorId, view) })
+  const sendWithChats = async (chatId: number, operatorId: string, text: string, view?: View, conversationId?: string) =>
+    sendPrivately(chatId, text, { reply_markup: await chatKeyboard(db, operatorId, view) }, conversationId)
+
+  // --- Operator → visitor (FR-15, FR-16) ---------------------------------------------
+
+  /**
+   * The message has no clear target: explain why, or keep it and ask "Which chat is this for?"
+   * with a button per open chat. The button sends this very message (FR-15).
+   */
+  const notSent = async (
+    tgChatId: number,
+    me: { id: string },
+    target: Exclude<TargetResult, { ok: true }>,
+    message: Omit<Parameters<typeof savePending>[1], 'operatorId'>,
+  ) => {
+    if (target.reason === 'not_yours') return void (await sendPrivately(tgChatId, await whyNotSent(target.number, me)))
+    if (target.reason === 'no_chats') return void (await sendPrivately(tgChatId, texts.noOpenChats))
+    const pending = await savePending(db, { operatorId: me.id, ...message })
+    const chats = await myOpenChats(db, me.id)
+    await sendPrivately(tgChatId, texts.whichChat, {
+      reply_markup: {
+        inline_keyboard: chats.map((c) => [
+          { text: `#${c.number} · ${c.visitorName}`, callback_data: `send:${pending.id}:${c.number}` },
+        ]),
+      },
+    })
+  }
+
+  /** Saves and delivers an operator's text; false (and the reason sent) if the chat is no longer theirs. */
+  const sendTextAs = async (me: Operator, chat: OpenChat, text: string, tgChatId: number, tgMessageId: number) => {
+    const saved = await saveOperatorMessage(db, { conversationId: chat.id, operatorId: me.id, text, tgChatId, tgMessageId })
+    if (!saved) {
+      await sendPrivately(tgChatId, await whyNotSent(chat.number, me))
+      return false
+    }
+    await live.messageCreated(chat.id, saved.message.id)
+    await copyToWatchers(chat.id, chat.number, operatorHandle(me), text)
+    return true
+  }
+
+  /** Downloads an operator's file from Telegram, then saves and delivers it like a text. */
+  const sendFileAs = async (
+    me: Operator,
+    chat: OpenChat,
+    file: OperatorTgFile,
+    caption: string | null,
+    tgChatId: number,
+    tgMessageId: number,
+  ) => {
+    if (file.size > MAX_ATTACHMENT_BYTES) {
+      await sendPrivately(tgChatId, texts.fileTooLarge)
+      return false
+    }
+    let data: Buffer
+    try {
+      const found = await bot.api.getFile(file.fileId)
+      data = await downloadFile(found.file_path!)
+    } catch {
+      await sendPrivately(tgChatId, texts.fileFailed)
+      return false
+    }
+    if (data.length > MAX_ATTACHMENT_BYTES) {
+      await sendPrivately(tgChatId, texts.fileTooLarge)
+      return false
+    }
+    // Checked again here: the download may have taken a while (FR-15).
+    const saved = await saveOperatorMessage(db, {
+      conversationId: chat.id,
+      operatorId: me.id,
+      text: caption,
+      tgChatId,
+      tgMessageId,
+      file: {
+        filename: file.kind === 'photo' ? `photo-${tgMessageId}.jpg` : cleanFilename(file.fileName ?? undefined),
+        mimeType: file.kind === 'photo' ? 'image/jpeg' : cleanMimeType(file.mimeType ?? undefined),
+        data,
+      },
+    })
+    if (!saved) {
+      await sendPrivately(tgChatId, await whyNotSent(chat.number, me))
+      return false
+    }
+    await live.messageCreated(chat.id, saved.message.id)
+    const body = [caption ?? '', `📎 ${saved.filename}`].filter(Boolean).join(' ')
+    await copyToWatchers(chat.id, chat.number, operatorHandle(me), body)
+    return true
+  }
 
   /** FR-17: the assignee hands the chat back to the team. */
   const releaseAs = async (operatorId: string, conversationId: string) => {
     const released = await releaseConversation(db, conversationId, operatorId)
     if (released) {
+      await afterOwnClose(db, operatorId)
       await refreshCard(conversationId)
       await live.assigneeChanged(conversationId)
     }
@@ -476,7 +563,7 @@ export function createBot({
   }
   /** "Now replying to chat #142 · Jane." with the last messages, and the buttons. */
   const switchTo = async (chatId: number, operatorId: string, chat: OpenChat) =>
-    sendWithChats(chatId, operatorId, await switchedText(db, chat))
+    sendWithChats(chatId, operatorId, await switchedText(db, chat), undefined, chat.id)
   /** Pressed "Take chat" or "Check chat" on a card of one's own chat: go to it in the private chat. */
   const openOwnChat = async (ctx: Context, operatorId: string, conversationId: string) => {
     const chat = (await myOpenChats(db, operatorId)).find((c) => c.id === conversationId)
@@ -485,6 +572,52 @@ export function createBot({
     await setActiveChat(db, operatorId, chat.id)
     await answer(ctx, { url: `https://t.me/${username}?start=chat_${chat.number}` })
     await switchTo(ctx.from!.id, operatorId, chat)
+  }
+
+  /** After an assignment or handover: where the operator's messages go now (FR-14, FR-15). */
+  const keepActiveText = async (operatorId: string, number: number) => {
+    const [me] = await db.select().from(operators).where(eq(operators.id, operatorId))
+    const active = (await myOpenChats(db, operatorId)).find((c) => c.id === me?.activeConversationId)
+    return active && active.number !== number ? texts.assignedKeepActive(number, active.number) : texts.assignedPick(number)
+  }
+
+  /** "Which chat is this for?": the operator picked chat #n for a waiting message (FR-15). */
+  const sendPendingTo = async (ctx: Context, pendingId: string, number: number) => {
+    const me = await findOperator(db, workspaceId, ctx.from!.id)
+    const pending = me ? await takePending(db, pendingId, me.id) : undefined
+    if (!me || !pending) return void (await alert(ctx, texts.pendingGone))
+    const chat = (await myOpenChats(db, me.id)).find((c) => c.number === number)
+    if (!chat) {
+      await restorePending(db, pending)
+      return void (await alert(ctx, await whyNotSent(number, me)))
+    }
+    await answer(ctx)
+    const tgChatId = ctx.from!.id
+    const sent = pending.tgFileId
+      ? await sendFileAs(
+          me,
+          chat,
+          {
+            fileId: pending.tgFileId,
+            kind: pending.fileKind === 'photo' ? 'photo' : 'document',
+            fileName: pending.fileName,
+            mimeType: pending.mimeType,
+            size: pending.fileSize ?? 0,
+          },
+          pending.text,
+          tgChatId,
+          pending.tgMessageId,
+        )
+      : await sendTextAs(me, chat, pending.text ?? '', tgChatId, pending.tgMessageId)
+    if (!sent) {
+      // Not sent after all (the chat changed meanwhile): it keeps waiting for another pick.
+      await restorePending(db, pending)
+      return
+    }
+    await tryTo(() => ctx.editMessageText(texts.sentTo(chat.number, chat.visitorName)))
+    // Picking a chat is the operator's own choice: it becomes the active one.
+    await setActiveChat(db, me.id, chat.id)
+    await switchTo(tgChatId, me.id, chat)
   }
 
   handlers.on('callback_query:data', async (ctx) => {
@@ -506,6 +639,10 @@ export function createBot({
       if (!edited) await sendPrivately(ctx.from.id, page.text, { reply_markup: page.reply_markup })
       return void (await answer(ctx))
     }
+
+    // FR-15: "Which chat is this for?" — send the waiting message to the chat picked.
+    const sendMatch = /^send:([0-9a-f-]{36}):(\d+)$/.exec(ctx.callbackQuery.data)
+    if (sendMatch) return void (await sendPendingTo(ctx, sendMatch[1]!, Number(sendMatch[2])))
 
     const match = /^([a-z_]+):(\d+)(?::(\d+))?$/.exec(ctx.callbackQuery.data)
     if (!match) return void (await answer(ctx))
@@ -531,8 +668,14 @@ export function createBot({
         await live.assigneeChanged(conversation.id)
         await answer(ctx, { text: texts.tookToast(conversation.number) })
         const dm = await takenMessage(db, config, conversation.id, texts.tookDmIntro(conversation.number))
-        await sendPrivately(ctx.from.id, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
-        await sendWithChats(ctx.from.id, me.id, texts.switched(conversation.number, await visitorNameOf(conversation.id)))
+        await sendPrivately(ctx.from.id, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup }, conversation.id)
+        await sendWithChats(
+          ctx.from.id,
+          me.id,
+          texts.switched(conversation.number, await visitorNameOf(conversation.id)),
+          undefined,
+          conversation.id,
+        )
         await relayWaitingFiles(conversation.id)
         return
       }
@@ -572,21 +715,29 @@ export function createBot({
         await tryTo(() => ctx.editMessageText(texts.assignDone(conversation.number, operatorHandle(target))))
         await answer(ctx)
 
+        // FR-14, FR-15: the new assignee's messages keep going where they went; "Switch to" is one press.
         const dm = await takenMessage(
           db,
           config,
           conversation.id,
           texts.assignedDmIntro(handleOf(ctx.from), conversation.number),
+          { withSwitch: true },
         )
-        await sendPrivately(target.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
-        await sendWithChats(target.tgUserId, target.id, texts.switched(conversation.number, await visitorNameOf(conversation.id)))
+        await sendPrivately(target.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup }, conversation.id)
+        await sendWithChats(target.tgUserId, target.id, await keepActiveText(target.id, conversation.number))
         await relayWaitingFiles(conversation.id)
         if (assignee) {
           await db
             .update(operators)
             .set({ activeConversationId: null })
-            .where(eq(operators.id, assignee.id))
-          await sendWithChats(assignee.tgUserId, assignee.id, texts.reassignedAway(conversation.number, operatorHandle(target)))
+            .where(and(eq(operators.id, assignee.id), eq(operators.activeConversationId, conversation.id)))
+          await sendWithChats(
+            assignee.tgUserId,
+            assignee.id,
+            texts.reassignedAway(conversation.number, operatorHandle(target)),
+            undefined,
+            conversation.id,
+          )
         }
         return
       }

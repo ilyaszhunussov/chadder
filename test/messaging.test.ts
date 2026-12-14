@@ -214,9 +214,11 @@ describe('SC-4 / FR-15: operator → visitor', () => {
     const jane = await visitor()
     const c = await jane.say('Hi')
     await take(anna, c.number)
+    await jane.say('Still there?')
+    const relayed = tg.lastSent(anna.id)!
     await deliver(app, secret, tg.callback(ilyas, `assign_to:${c.number}:${ilyas.id}`))
-    await writeReply(anna, 'Late answer', { messageId: 1, text: `#${c.number} · Jane: Hi` })
-    expect(tg.sent(anna.id).at(-1)).toBe(`Chat #${c.number} is not yours any more, so this message was not sent.`)
+    await writeReply(anna, 'Late answer', { messageId: relayed.messageId, text: `#${c.number} · Jane: Still there?` })
+    expect(tg.sent(anna.id).at(-1)).toBe(`Not sent: chat #${c.number} was reassigned to @ilyas.`)
     expect((await jane.transcript()).messages.some((m) => m.text === 'Late answer')).toBe(false)
   })
 
@@ -227,7 +229,7 @@ describe('SC-4 / FR-15: operator → visitor', () => {
     expect(tg.sent(loner.id).at(-1)).toMatch(/no open chats/)
   })
 
-  it('with one open chat and none active, plain text goes to that chat', async () => {
+  it('with one open chat and none active, plain text is not sent: the bot asks which chat (FR-15)', async () => {
     const jane = await visitor()
     const c = await jane.say('Hi')
     const solo: TgUser = { id: 24, first_name: 'Sam', username: 'sam' }
@@ -237,7 +239,8 @@ describe('SC-4 / FR-15: operator → visitor', () => {
     const me = await operatorOf(solo)
     await db.update(operators).set({ activeConversationId: null }).where(eq(operators.id, me.id))
     await write(solo, 'Got it')
-    expect((await jane.transcript()).messages.at(-1)!.text).toBe('Got it')
+    expect((await jane.transcript()).messages.at(-1)!.text).toBe('Hi')
+    expect(tg.lastSent(solo.id)!.text).toBe('Which chat is this for?')
   })
 })
 

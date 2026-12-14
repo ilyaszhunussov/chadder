@@ -218,11 +218,12 @@ describe('FR-15: the menu under the input field', () => {
     expect(keyboardOf(anna)).toBe('removed')
   })
 
-  it('an admin assigning a chat: the new owner gets its actions, the previous one loses them', async () => {
+  it('an admin assigning a chat: the new owner gets it in the list, the previous one loses it (FR-14)', async () => {
     const c = await (await visitor('Jane Doe')).say('One')
     await take(anna, c.number)
     await deliver(app, secret, tg.callback(boss, `assign_to:${c.number}:${boss.id}`))
-    expect(keyboardOf(boss)).toEqual([`🏁 Finish chat #${c.number}`, `↩️ Release chat #${c.number}`])
+    // An assignment does not make the chat active: it is in the list until the owner picks it.
+    expect(keyboardOf(boss)).toContain(`#${c.number} · Jane`)
     expect(keyboardOf(anna)).toBe('removed')
   })
 

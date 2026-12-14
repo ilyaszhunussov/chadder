@@ -68,7 +68,7 @@ export function inlineOutbox(db: Db, api: () => Api, config: Config): Outbox {
   return {
     card: async (id) => void (await syncCard({ db, api: api(), config }, id)),
     relay: async (_conversationId, messageId) => void (await relayVisitorMessage(db, api(), messageId)),
-    notify: async (_conversationId, chatId, text, chatButtonsOf) =>
-      void (await sendNotice(db, api(), { chatId, text, chatButtonsOf })),
+    notify: async (conversationId, chatId, text, chatButtonsOf) =>
+      void (await sendNotice(db, api(), { chatId, text, chatButtonsOf, conversationId })),
   }
 }

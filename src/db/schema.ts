@@ -9,6 +9,7 @@ import {
   jsonb,
   pgEnum,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   unique,
@@ -167,3 +168,42 @@ export const attachments = pgTable(
   },
   (t) => [index('attachments_message_idx').on(t.messageId)],
 )
+
+/**
+ * FR-15: which conversation each message in an operator's private chat belongs to (relayed
+ * visitor messages and files, notices, the "You took chat" message, the operator's own
+ * messages). A reply is routed by this map, never by the text of the replied message.
+ */
+export const dmMessages = pgTable(
+  'dm_messages',
+  {
+    tgChatId: tgId('tg_chat_id').notNull(),
+    tgMessageId: tgId('tg_message_id').notNull(),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id, { onDelete: 'cascade' }),
+    createdAt: createdAt(),
+  },
+  (t) => [primaryKey({ columns: [t.tgChatId, t.tgMessageId] })],
+)
+
+/**
+ * FR-15: an operator's message with no clear target, waiting for "Which chat is this for?".
+ * Deleted when sent; older than 24 hours it is no longer sent.
+ */
+export const pendingDms = pgTable('pending_dms', {
+  id: id(),
+  operatorId: uuid('operator_id')
+    .notNull()
+    .references(() => operators.id, { onDelete: 'cascade' }),
+  // The operator's own message in Telegram; becomes the sent message's tg_message_id.
+  tgMessageId: tgId('tg_message_id').notNull(),
+  // The text, or a file's caption.
+  text: text('text'),
+  tgFileId: text('tg_file_id'),
+  fileKind: text('file_kind'), // photo | document
+  fileName: text('file_name'),
+  mimeType: text('mime_type'),
+  fileSize: integer('file_size'),
+  createdAt: createdAt(),
+})

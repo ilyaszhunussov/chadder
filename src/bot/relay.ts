@@ -8,6 +8,7 @@ import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors } from '../db/schema.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
 import { escapeHtml } from './card.js'
+import { rememberDm } from './operator-messages.js'
 
 export type RelayResult = 'sent' | 'already_sent' | 'skipped'
 
@@ -35,6 +36,7 @@ export async function relayVisitorMessage(db: Db, api: Api, messageId: string): 
   if (files.length === 0) {
     lastId = (await api.sendMessage(assignee.tgUserId, `${label} ${escapeHtml(message.text ?? '')}`, { parse_mode: 'HTML' }))
       .message_id
+    await rememberDm(db, assignee.tgUserId, lastId, conversation.id)
   } else {
     // FR-16: each file as a photo or document; the first one carries the label and the text.
     lastId = 0
@@ -47,6 +49,8 @@ export async function relayVisitorMessage(db: Db, api: Api, messageId: string): 
           ? await api.sendPhoto(assignee.tgUserId, input, options)
           : await api.sendDocument(assignee.tgUserId, input, options)
       lastId = sent.message_id
+      // FR-15: a reply to any of the files goes to this conversation.
+      await rememberDm(db, assignee.tgUserId, lastId, conversation.id)
     }
   }
 

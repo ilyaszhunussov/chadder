@@ -46,6 +46,13 @@ export const texts = {
   // Messaging in the private chat (FR-15)
   noActiveChat:
     'You have several open chats. Reply to a message from the chat you mean, or pick one with /switch.',
+  whichChat: 'Which chat is this for?',
+  sentTo: (n: number, visitor: string) => `✅ Sent to chat #${n} · ${visitor}.`,
+  pendingGone: 'This message is no longer waiting. Please send it again.',
+  reassignedNotSent: (n: number, to: string) => `Not sent: chat #${n} was reassigned to ${to}.`,
+  assignedKeepActive: (n: number, active: number) =>
+    `Chat #${n} is in your list. Your messages still go to chat #${active}; press “Switch to #${n}” to answer there.`,
+  assignedPick: (n: number) => `Chat #${n} is in your list. Press “Switch to #${n}” or pick a chat below to reply.`,
   noOpenChats: 'You have no open chats. Take one in the team group.',
   notYourChatToReply: (n: number) => `Chat #${n} is not yours any more, so this message was not sent.`,
   pickChat: 'Choose the chat your messages go to:',

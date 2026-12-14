@@ -14,15 +14,17 @@ describe('migrations and data model', () => {
     await pool.end()
   })
 
-  it('create the seven entities from the spec', async () => {
+  it('create the entities from the spec', async () => {
     const res = await db.execute<{ table_name: string }>(sql`
       select table_name from information_schema.tables
       where table_schema = 'public' order by table_name`)
     expect(res.rows.map((r) => r.table_name)).toEqual([
       'attachments',
       'conversations',
+      'dm_messages',
       'messages',
       'operators',
+      'pending_dms',
       'visitors',
       'watchers',
       'workspaces',

@@ -12,14 +12,14 @@ import { escapeHtml } from './card.js'
 const TELEGRAM_LIMIT = 4096
 const SAFETY = 200
 
-export function conversationButtons(number: number): InlineKeyboardMarkup {
+export function conversationButtons(number: number, withSwitch = false): InlineKeyboardMarkup {
+  const actions = [
+    { text: '✅ Finish conversation', callback_data: `finish:${number}` },
+    { text: '↩️ Release', callback_data: `release:${number}` },
+  ]
+  // An assigned or handed-over chat does not become active by itself (FR-14, FR-15).
   return {
-    inline_keyboard: [
-      [
-        { text: '✅ Finish conversation', callback_data: `finish:${number}` },
-        { text: '↩️ Release', callback_data: `release:${number}` },
-      ],
-    ],
+    inline_keyboard: withSwitch ? [[{ text: `💬 Switch to #${number}`, callback_data: `switch:${number}` }], actions] : [actions],
   }
 }
 
@@ -28,6 +28,7 @@ export async function takenMessage(
   config: Config,
   conversationId: string,
   intro: string,
+  options: { withSwitch?: boolean } = {},
 ): Promise<{ text: string; reply_markup: InlineKeyboardMarkup }> {
   const [row] = await db
     .select({ conversation: conversations, visitor: visitors })
@@ -75,5 +76,5 @@ export async function takenMessage(
     used += line.length + 1
   }
 
-  return { text: [...head, ...kept].join('\n'), reply_markup: conversationButtons(conversation.number) }
+  return { text: [...head, ...kept].join('\n'), reply_markup: conversationButtons(conversation.number, options.withSwitch) }
 }

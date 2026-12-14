@@ -15,7 +15,7 @@ import type { MembershipChecker } from './membership.js'
 import { operatorHandle } from './operators.js'
 import { takenMessage } from './taken-message.js'
 import { chatKeyboard } from './chat-keyboard.js'
-import { myOpenChats } from './operator-messages.js'
+import { myOpenChats, rememberDm } from './operator-messages.js'
 import { texts } from './texts.js'
 
 export function isInChat(member: ChatMember): boolean {
@@ -94,21 +94,23 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
     await assignConversation(db, c.id, successor!.id, texts.handedOverNote(operatorHandle(leaver)))
     await outbox?.card(c.id)
     await live?.assigneeChanged(c.id)
-    const dm = await takenMessage(db, config, c.id, texts.inheritedDmIntro(operatorHandle(leaver), c.number))
+    const dm = await takenMessage(db, config, c.id, texts.inheritedDmIntro(operatorHandle(leaver), c.number), {
+      withSwitch: true,
+    })
     await api
       .sendMessage(successor!.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
+      .then((sent) => rememberDm(db, successor!.tgUserId, sent.message_id, c.id))
       .catch(() => undefined) // they may never have started the bot; the card still shows the owner
   }
-  // The last handed-over chat is the active one; show it and the chat buttons (FR-15).
+  // A handover does not change where the successor's messages go (FR-15); show the chat buttons.
   const mine = await myOpenChats(db, successor!.id)
-  const active = mine.find((c) => c.id === open.at(-1)!.id)
-  if (active) {
-    await api
-      .sendMessage(successor!.tgUserId, texts.switched(active.number, active.visitorName), {
-        reply_markup: await chatKeyboard(db, successor!.id),
-      })
-      .catch(() => undefined)
-  }
+  const active = mine.find((c) => c.id === successor!.activeConversationId)
+  const last = open.at(-1)!.number
+  await api
+    .sendMessage(successor!.tgUserId, active ? texts.assignedKeepActive(last, active.number) : texts.assignedPick(last), {
+      reply_markup: await chatKeyboard(db, successor!.id),
+    })
+    .catch(() => undefined)
   await api
     .sendMessage(groupId, texts.leftReassigned(operatorHandle(leaver), open.length, operatorHandle(successor!)))
     .catch(() => undefined)

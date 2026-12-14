@@ -12,7 +12,7 @@ export interface CardSyncJob {
 /** Either a visitor message to relay, or a short notice for an operator. */
 export type DmRelayJob =
   | { messageId: string }
-  | { notice: { chatId: number; text: string; chatButtonsOf?: string } }
+  | { notice: { chatId: number; text: string; chatButtonsOf?: string; conversationId?: string } }
 
 export const RETRY = { retryLimit: 20, retryDelay: 2, retryBackoff: true, retryDelayMax: 300 } as const
 
@@ -57,7 +57,7 @@ export function outbox(boss: PgBoss): Outbox {
       await boss.send(DM_RELAY, { messageId } satisfies DmRelayJob, { singletonKey: conversationId })
     },
     async notify(conversationId, chatId, text, chatButtonsOf) {
-      await boss.send(DM_RELAY, { notice: { chatId, text, chatButtonsOf } } satisfies DmRelayJob, {
+      await boss.send(DM_RELAY, { notice: { chatId, text, chatButtonsOf, conversationId } } satisfies DmRelayJob, {
         singletonKey: conversationId,
       })
     },

@@ -8,7 +8,7 @@ import type { Api } from 'grammy'
 import type { ReplyKeyboardMarkup, ReplyKeyboardRemove } from 'grammy/types'
 import type { Db } from '../db/client.js'
 import { messages, operators } from '../db/schema.js'
-import { myOpenChats, type OpenChat } from './operator-messages.js'
+import { myOpenChats, rememberDm, type OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
 
 export type View = { kind: 'auto' } | { kind: 'list' } | { kind: 'confirm'; number: number }
@@ -42,10 +42,10 @@ export function pressedButton(text: string): Pressed | undefined {
   return undefined
 }
 
-/** The chat plain messages go to: the chosen one, or the only one (FR-15). */
+/** The chat plain messages go to: only the one the operator chose (FR-15). */
 export async function effectiveActive(db: Db, operatorId: string, chats: OpenChat[]): Promise<OpenChat | undefined> {
   const [me] = await db.select({ active: operators.activeConversationId }).from(operators).where(eq(operators.id, operatorId))
-  return chats.find((c) => c.id === me?.active) ?? (chats.length === 1 ? chats[0] : undefined)
+  return chats.find((c) => c.id === me?.active)
 }
 
 /**
@@ -97,8 +97,16 @@ export async function switchedText(db: Db, chat: OpenChat): Promise<string> {
   return lines.length ? `${head}\n\n${lines.join('\n')}` : head
 }
 
-/** A queued notice for an operator; with chatButtonsOf, it also brings their buttons up to date. */
-export async function sendNotice(db: Db, api: Api, notice: { chatId: number; text: string; chatButtonsOf?: string }) {
+/**
+ * A queued notice for an operator; with chatButtonsOf, it also brings their buttons up to date.
+ * It belongs to its conversation, so a reply to it is routed there (FR-15).
+ */
+export async function sendNotice(
+  db: Db,
+  api: Api,
+  notice: { chatId: number; text: string; chatButtonsOf?: string; conversationId?: string },
+) {
   const reply_markup = notice.chatButtonsOf ? await chatKeyboard(db, notice.chatButtonsOf) : undefined
-  await api.sendMessage(notice.chatId, notice.text, reply_markup ? { reply_markup } : {})
+  const sent = await api.sendMessage(notice.chatId, notice.text, reply_markup ? { reply_markup } : {})
+  if (notice.conversationId) await rememberDm(db, notice.chatId, sent.message_id, notice.conversationId)
 }

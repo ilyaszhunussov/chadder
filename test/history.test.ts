@@ -48,9 +48,16 @@ const press = (user: TgUser, data: string, message?: { chatId: number; messageId
 const write = (user: TgUser, text: string) => deliver(app, secret, tg.privateMessage(user, text))
 const operatorOf = async (user: TgUser) => (await db.select().from(operators).where(eq(operators.tgUserId, user.id)))[0]!
 
+/** A reply to the bot's latest message in this private chat that starts with repliedText. */
 async function reply(user: TgUser, text: string, repliedText: string) {
+  const replied = [...tg.messages.entries()].filter(([key, m]) => key.startsWith(`${user.id}:`) && m.text.startsWith(repliedText)).at(-1)
   const update = tg.privateMessage(user, text) as unknown as { message: Record<string, unknown> }
-  update.message.reply_to_message = { message_id: 1, date: 0, chat: { id: user.id, type: 'private' }, text: repliedText }
+  update.message.reply_to_message = {
+    message_id: replied ? Number(replied[0].split(':')[1]) : 1,
+    date: 0,
+    chat: { id: user.id, type: 'private' },
+    text: repliedText,
+  }
   await deliver(app, secret, update)
 }
 
@@ -267,9 +274,10 @@ describe('SC-3 / FR-25: Check chat', () => {
   })
 
   it('a watcher cannot reply to the visitor', async () => {
-    const { c } = await takenByAnna()
+    const { jane, c } = await takenByAnna()
     await press(ilyas, `check:${c.number}`)
-    await reply(ilyas, 'Let me answer', `👀 #${c.number} · Jane: Hello`)
+    await jane.say('Hello again')
+    await reply(ilyas, 'Let me answer', `👀 #${c.number} · Jane:`)
     expect(tg.sent(ilyas.id).at(-1)).toBe(`You're only watching #${c.number} — only @anna can reply.`)
     const texts = (await db.select().from(messages).where(eq(messages.conversationId, c.id))).map((m) => m.text)
     expect(texts).not.toContain('Let me answer')

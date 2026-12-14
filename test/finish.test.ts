@@ -150,11 +150,13 @@ describe('SC-4 / FR-17: the operator finishes the conversation', () => {
 
     expect(await db.select().from(watchers).where(eq(watchers.conversationId, c.id))).toHaveLength(0)
     const annaRow = (await db.select().from(operators).where(eq(operators.tgUserId, anna.id)))[0]!
-    expect(annaRow.activeConversationId).toBeNull()
+    expect(annaRow.activeConversationId).not.toBe(c.id)
 
+    // A reply to the "You took chat" message of the finished chat (FR-15: routed by the message).
+    const took = [...tg.messages.entries()].find(([key, m]) => key.startsWith(`${anna.id}:`) && m.text.startsWith(`You took chat #${c.number}`))!
     const update = tg.privateMessage(anna, 'One more thing') as unknown as { message: Record<string, unknown> }
     update.message.reply_to_message = {
-      message_id: 1,
+      message_id: Number(took[0].split(':')[1]),
       date: 0,
       chat: { id: anna.id, type: 'private' },
       text: `#${c.number} · Jane: Hi`,
