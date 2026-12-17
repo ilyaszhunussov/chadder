@@ -43,7 +43,7 @@ export async function pickSuccessor(api: Api, groupId: number, leftUserId: numbe
 
 /** FR-19 / SC-8: someone left the team group or was removed from it. */
 export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: number): Promise<void> {
-  const { db, api, config, workspaceId, membership, outbox, live } = deps
+  const { db, api, workspaceId, membership, outbox, live } = deps
   membership.forget(groupId, userId)
   const leaver = await findOperator(db, workspaceId, userId)
   if (!leaver) return

@@ -5,8 +5,7 @@ import { Bot, BotError, GrammyError, InputFile, type Context } from 'grammy'
 import { and, asc, eq, exists, isNull } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { attachments, conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
-import { visitorFirstName } from '../identity/visitor-name.js'
+import { attachments, messages, operators, workspaces } from '../db/schema.js'
 import { cleanFilename, cleanMimeType, MAX_ATTACHMENT_BYTES } from '../attachments.js'
 import { finishConversation } from '../finish.js'
 import type { Outbox } from '../queue.js'
@@ -423,13 +422,6 @@ export function createBot({
     }
   }
 
-  const visitorNameOf = async (conversationId: string) =>
-    (await db
-      .select({ attributes: visitors.attributes })
-      .from(conversations)
-      .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
-      .where(eq(conversations.id, conversationId))
-      .then((rows) => visitorFirstName(rows[0]?.attributes ?? {})))
   /** A private message that also brings the operator's buttons up to date (FR-15). */
   const sendWithChats = async (chatId: number, operatorId: string, text: string, view?: View, conversationId?: string) =>
     sendPrivately(chatId, text, { reply_markup: await chatKeyboard(db, operatorId, view) }, conversationId)
