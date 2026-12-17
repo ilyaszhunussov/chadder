@@ -21,6 +21,7 @@ const config = {
       { claim: 'name', label: 'Name' },
       { claim: 'meta.companyName', label: 'Company' },
     ],
+    pageQueryParams: [],
   },
 }
 

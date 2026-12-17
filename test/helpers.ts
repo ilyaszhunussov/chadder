@@ -17,7 +17,7 @@ export const SITE_ORIGIN = 'https://acme.example'
 export function testConfig(overrides: Partial<Config['identity']> = {}): Config {
   return {
     identity: { mode: 'token', anonymousForm: [], ...overrides },
-    card: { fields: [{ claim: 'name', label: 'Name' }] },
+    card: { fields: [{ claim: 'name', label: 'Name' }], pageQueryParams: [] },
     widget: {
       defaultLocale: 'en',
       position: 'right',

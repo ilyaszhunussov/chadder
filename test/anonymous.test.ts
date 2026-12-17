@@ -20,9 +20,9 @@ const withForm: Config = {
       { key: 'email', label: 'Email', required: false },
     ],
   }),
-  card: { fields: [] },
+  card: { fields: [], pageQueryParams: [] },
 }
-const noForm: Config = { ...testConfig({ mode: 'anonymous', anonymousForm: [] }), card: { fields: [] } }
+const noForm: Config = { ...testConfig({ mode: 'anonymous', anonymousForm: [] }), card: { fields: [], pageQueryParams: [] } }
 
 let db: Db
 let workspace: Workspace

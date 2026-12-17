@@ -20,6 +20,7 @@ import { visitorFirstName } from '../identity/visitor-name.js'
 import type { Db } from '../db/client.js'
 import { verifyIdentityToken } from '../identity/token.js'
 import type { Outbox, TxOutbox } from '../queue.js'
+import { cleanPageUrl } from './page-url.js'
 import type { Workspace } from '../workspace.js'
 import { anonymousIdFrom, externalIdOf, formNeeded, validateForm } from './anonymous.js'
 import {
@@ -107,6 +108,8 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     if (body.data.siteKey !== workspace.publicKey) {
       return sendError(reply, 404, 'unknown_site', 'Unknown siteKey')
     }
+    // FR-34: only the cleaned address goes into the session and from there to the conversation.
+    const pageUrl = cleanPageUrl(body.data.pageUrl, config.card.pageQueryParams)
     if (config.identity.mode === 'anonymous') {
       const anonymousId = anonymousIdFrom(body.data.anonymousId)
       const externalId = externalIdOf(anonymousId)
@@ -119,7 +122,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
         visitor = await ensureVisitor(db, workspace.id, externalId)
       }
       const visitorToken = await issueVisitorToken(
-        { visitorId: visitor.id, workspaceId: workspace.id, pageUrl: body.data.pageUrl },
+        { visitorId: visitor.id, workspaceId: workspace.id, pageUrl },
         workspace.sessionSecret,
       )
       return {
@@ -146,7 +149,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     const { sub, ...attributes } = verified.claims
     const visitorId = await upsertVisitor(db, workspace.id, sub, attributes)
     const visitorToken = await issueVisitorToken(
-      { visitorId, workspaceId: workspace.id, pageUrl: body.data.pageUrl },
+      { visitorId, workspaceId: workspace.id, pageUrl },
       workspace.sessionSecret,
     )
     return {

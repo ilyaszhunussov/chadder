@@ -28,8 +28,12 @@ const fileSchema = z.object({
   }),
   // In anonymous mode the card shows the form fields instead (FR-6), so this may stay empty.
   card: z
-    .object({ fields: z.array(z.object({ claim: z.string().min(1), label: z.string().min(1) })).default([]) })
-    .default({ fields: [] }),
+    .object({
+      fields: z.array(z.object({ claim: z.string().min(1), label: z.string().min(1) })).default([]),
+      // FR-34: query parameters of the page address that the team may see; all others are dropped.
+      pageQueryParams: z.array(z.string().min(1)).default([]),
+    })
+    .default({ fields: [], pageQueryParams: [] }),
   widget: z.object({
     defaultLocale: z.enum(LOCALES).default('en'),
     position: z.enum(['right', 'left']).default('right'),
