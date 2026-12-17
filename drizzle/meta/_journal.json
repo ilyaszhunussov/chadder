@@ -36,6 +36,13 @@
       "when": 1797257452837,
       "tag": "0004_reply_routing",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797497874573,
+      "tag": "0005_telegram_updates",
+      "breakpoints": true
     }
   ]
 }

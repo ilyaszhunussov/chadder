@@ -1,7 +1,7 @@
 // Telegram bot (work plan task 4): binding the team group with /setup, the membership
 // check (FR-24) and operator registration on /start. Runs in webhook mode.
 import { createHmac } from 'node:crypto'
-import { Bot, BotError, InputFile, type Context } from 'grammy'
+import { Bot, BotError, GrammyError, InputFile, type Context } from 'grammy'
 import { and, asc, eq, exists, isNull } from 'drizzle-orm'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
@@ -95,12 +95,14 @@ export function createBot({
   const membership = new MembershipChecker(bot.api)
 
 
-  // An unhandled error must not fail the webhook: Telegram would resend the same update forever.
-  // (bot.catch only covers polling; webhooks need an error boundary.) Log the error type and
-  // update id only, never message content.
+  // Errors in handlers: log the error type and update id only, never message content. The
+  // webhook answers Telegram regardless; retries are the inbox's job (FR-30, inbox.ts).
   const handlers = bot.errorBoundary((err: BotError) => {
     const name = err.error instanceof Error ? err.error.name : 'UnknownError'
     console.error(JSON.stringify({ level: 50, msg: 'bot handler failed', err: name, updateId: err.ctx.update.update_id }))
+    // FR-30: a refusal from Telegram (bot blocked, message gone) won't change on a retry; anything
+    // else (the database, the network) is rethrown so the inbox retries the update.
+    if (!(err.error instanceof GrammyError)) throw err.error
   })
 
   const loadWorkspace = async () => {

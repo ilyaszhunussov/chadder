@@ -2,6 +2,7 @@ import cors from '@fastify/cors'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { sql } from 'drizzle-orm'
 import type { Bot } from 'grammy'
+import { TelegramInbox } from './bot/inbox.js'
 import { telegramWebhook } from './bot/webhook.js'
 import type { Config } from './config.js'
 import type { Outbox } from './queue.js'
@@ -17,8 +18,11 @@ export interface AppOptions {
   db: Db
   config: Config
   workspace: Workspace
-  /** The Telegram bot and its webhook secret; absent when TELEGRAM_BOT_TOKEN is not set. */
-  telegram?: { bot: Bot; webhookSecret: string }
+  /**
+   * The Telegram bot and its webhook secret; absent when TELEGRAM_BOT_TOKEN is not set. The inbox
+   * (FR-30) is created when not given; index.ts passes its own to run the retry sweeper.
+   */
+  telegram?: { bot: Bot; webhookSecret: string; inbox?: TelegramInbox }
   outbox?: Outbox
   /** Live updates to open widgets; one is created when not given. */
   live?: LiveHub
@@ -96,7 +100,15 @@ export async function buildApp({
       .header('Cache-Control', 'public, max-age=300')
       .send(script)
   })
-  if (telegram) await app.register(telegramWebhook, { bot: telegram.bot, secret: telegram.webhookSecret })
+  if (telegram) {
+    const { bot } = telegram
+    const inbox =
+      telegram.inbox ??
+      new TelegramInbox({ db, botId: bot.botInfo.id, handle: (update) => bot.handleUpdate(update), api: () => bot.api })
+    await app.register(telegramWebhook, { secret: telegram.webhookSecret, inbox })
+    // Handlings still running finish before the database closes.
+    app.addHook('onClose', async () => inbox.idle())
+  }
 
   return app
 }

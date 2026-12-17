@@ -49,6 +49,7 @@ export const texts = {
   whichChat: 'Which chat is this for?',
   sentTo: (n: number, visitor: string) => `✅ Sent to chat #${n} · ${visitor}.`,
   pendingGone: 'This message is no longer waiting. Please send it again.',
+  messageNotHandled: '⚠️ This message was not sent. Please send it again.',
   reassignedNotSent: (n: number, to: string) => `Not sent: chat #${n} was reassigned to ${to}.`,
   assignedKeepActive: (n: number, active: number) =>
     `Chat #${n} is in your list. Your messages still go to chat #${active}; press “Switch to #${n}” to answer there.`,

@@ -133,7 +133,13 @@ export const messages = pgTable(
     deliveredToTgAt: timestamp('delivered_to_tg_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
-  (t) => [index('messages_conversation_created_idx').on(t.conversationId, t.createdAt)],
+  (t) => [
+    index('messages_conversation_created_idx').on(t.conversationId, t.createdAt),
+    // FR-30: an operator's Telegram message is saved once, even when its update is handled again.
+    uniqueIndex('messages_operator_tg_message_unique')
+      .on(t.conversationId, t.tgMessageId)
+      .where(sql`${t.authorType} = 'operator'`),
+  ],
 )
 
 export const watchers = pgTable(
@@ -207,3 +213,25 @@ export const pendingDms = pgTable('pending_dms', {
   fileSize: integer('file_size'),
   createdAt: createdAt(),
 })
+
+/**
+ * FR-30: every update from Telegram is saved before the webhook answers and handled from
+ * here: retried after a failure, handled once when it arrives twice. Keyed by the bot too,
+ * because update ids start over with a new bot token. The payload is dropped once handled;
+ * the row stays 7 days to recognise repeats.
+ */
+export const telegramUpdates = pgTable(
+  'telegram_updates',
+  {
+    botId: tgId('bot_id').notNull(),
+    updateId: tgId('update_id').notNull(),
+    payload: jsonb('payload'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true }).notNull().defaultNow(),
+    lockedUntil: timestamp('locked_until', { withTimezone: true }),
+    receivedAt: timestamp('received_at', { withTimezone: true }).notNull().defaultNow(),
+    handledAt: timestamp('handled_at', { withTimezone: true }),
+    failed: boolean('failed').notNull().default(false),
+  },
+  (t) => [primaryKey({ columns: [t.botId, t.updateId] }), index('telegram_updates_due').on(t.handledAt, t.nextAttemptAt)],
+)

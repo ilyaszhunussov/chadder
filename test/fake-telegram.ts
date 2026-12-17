@@ -39,7 +39,8 @@ export class FakeTelegram {
   /** Make the next N calls of a method fail like a Telegram outage (HTTP 500). */
   failures = new Map<string, number>()
   private nextMessageId = 1000
-  private nextUpdateId = 1
+  // Like Telegram's: large and different for every fake, since test files share one database (FR-30 keeps update ids).
+  private nextUpdateId = 1_000_000 + Math.floor(Math.random() * 1_000_000_000)
 
   attach(bot: Bot): void {
     bot.api.config.use(async (_prev, method, payload) => {

@@ -25,6 +25,7 @@ describe('migrations and data model', () => {
       'messages',
       'operators',
       'pending_dms',
+      'telegram_updates',
       'visitors',
       'watchers',
       'workspaces',

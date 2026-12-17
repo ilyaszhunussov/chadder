@@ -120,7 +120,26 @@ export async function saveOperatorMessage(
         tgMessageId: input.tgMessageId,
         deliveredToTgAt: new Date(),
       })
+      .onConflictDoNothing()
       .returning()
+    if (!message) {
+      // FR-30: the update is handled again after a failure; this message is already saved.
+      const [existing] = await tx
+        .select()
+        .from(messages)
+        .where(
+          and(
+            eq(messages.conversationId, input.conversationId),
+            eq(messages.authorType, 'operator'),
+            eq(messages.tgMessageId, input.tgMessageId),
+          ),
+        )
+      const [file] = await tx
+        .select({ filename: attachments.filename })
+        .from(attachments)
+        .where(eq(attachments.messageId, existing!.id))
+      return { message: existing!, filename: file?.filename }
+    }
     let filename: string | undefined
     if (input.file) {
       const [saved] = await tx

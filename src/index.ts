@@ -2,6 +2,7 @@ import { buildApp } from './app.js'
 import { ALLOWED_UPDATES, createBot, WEBHOOK_PATH, webhookSecret } from './bot/bot.js'
 import { ConfigError, loadConfig, type Config } from './config.js'
 import { createDb, runMigrations } from './db/client.js'
+import { TelegramInbox } from './bot/inbox.js'
 import { startWorkers } from './bot/workers.js'
 import { outbox as createOutbox, startQueue, type Outbox } from './queue.js'
 import { LiveHub } from './widget/live.js'
@@ -25,7 +26,8 @@ await runMigrations(db)
 const { workspace, created } = await ensureWorkspace(db)
 const live = new LiveHub(db)
 
-let telegram: { bot: ReturnType<typeof createBot>['bot']; webhookSecret: string } | undefined
+let telegram: { bot: ReturnType<typeof createBot>['bot']; webhookSecret: string; inbox: TelegramInbox } | undefined
+let stopInbox: (() => void) | undefined
 let outbox: Outbox | undefined
 let stopQueue: (() => Promise<void>) | undefined
 if (config.env.telegramBotToken) {
@@ -54,7 +56,10 @@ if (config.env.telegramBotToken) {
       { scope: { type: 'all_private_chats' } },
     )
     .catch(() => undefined)
-  telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret) }
+  // FR-30: updates are saved before the webhook answers; the sweeper retries the ones that failed.
+  const inbox = new TelegramInbox({ db, botId: bot.botInfo.id, handle: (update) => bot.handleUpdate(update), api: () => bot.api })
+  stopInbox = inbox.start()
+  telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret), inbox }
   await startWorkers(boss, { db, api: bot.api, config })
 }
 
@@ -75,6 +80,7 @@ if (!telegram) {
 }
 
 const shutdown = async () => {
+  stopInbox?.()
   await app.close()
   await stopQueue?.()
   await pool.end()
