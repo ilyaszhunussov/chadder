@@ -4,7 +4,7 @@
 // shows it, and the team group is told. Visitor messages relayed to an operator who blocked
 // the bot are handled the same way.
 import { and, eq } from 'drizzle-orm'
-import { GrammyError, type Api } from 'grammy'
+import { GrammyError, InputFile, type Api } from 'grammy'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, operators, visitors, workspaces } from '../db/schema.js'
@@ -15,6 +15,7 @@ import { operatorHandle } from './operators.js'
 import { syncCard } from './card-sync.js'
 import { chatKeyboard } from './chat-keyboard.js'
 import { myOpenChats, rememberDm } from './operator-messages.js'
+import { packTranscript, transcriptText } from './history.js'
 import { takenMessage } from './taken-message.js'
 import { texts } from './texts.js'
 
@@ -65,6 +66,7 @@ export async function deliverTaken(deps: DeliveryDeps, job: TakenJob): Promise<'
           : texts.inheritedDmIntro(job.by ?? 'A teammate', n)
     // An assigned or handed-over chat does not become active by itself (FR-14, FR-15).
     const dm = await takenMessage(db, config, conversation.id, intro, { withSwitch: job.kind !== 'took' })
+    if (dm.transcriptFirst) await sendTranscriptTo(deps, operator.tgUserId, conversation.id)
     const sent = await api.sendMessage(operator.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
     await rememberDm(db, operator.tgUserId, sent.message_id, conversation.id)
     const follow =
@@ -79,6 +81,23 @@ export async function deliverTaken(deps: DeliveryDeps, job: TakenJob): Promise<'
       return 'unreachable'
     }
     throw err // the queue retries with backoff
+  }
+}
+
+/** FR-23 / FR-33: the conversation as up to five messages, or as a .txt file; replies route to it. */
+async function sendTranscriptTo({ db, api }: DeliveryDeps, chatId: number, conversationId: string) {
+  const { number, text } = await transcriptText(db, conversationId)
+  const packed = packTranscript(number, text)
+  if (packed.kind === 'file') {
+    const sent = await api.sendDocument(chatId, new InputFile(Buffer.from(packed.text, 'utf8'), packed.filename), {
+      caption: texts.historyFileCaption(number),
+    })
+    await rememberDm(db, chatId, sent.message_id, conversationId)
+    return
+  }
+  for (const chunk of packed.chunks) {
+    const sent = await api.sendMessage(chatId, chunk)
+    await rememberDm(db, chatId, sent.message_id, conversationId)
   }
 }
 

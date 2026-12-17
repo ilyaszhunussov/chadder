@@ -9,6 +9,7 @@ import { conversations, messages, operators, visitors } from '../db/schema.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
 import { escapeHtml } from './card.js'
 import { rememberDm } from './operator-messages.js'
+import { splitText } from './split-text.js'
 import { isPermanentRefusal, markUnreachable, type DeliveryDeps } from './taken-delivery.js'
 
 export type RelayResult = 'sent' | 'already_sent' | 'skipped' | 'unreachable'
@@ -47,19 +48,31 @@ async function relay(db: Db, api: Api, messageId: string): Promise<RelayResult> 
   // Released or finished meanwhile: the card (or the next assignee's history) shows it.
   if (conversation.status !== 'taken' || !assignee) return 'skipped'
 
-  const label = `<b>#${conversation.number} · ${escapeHtml(visitorFirstName(visitor.attributes))}:</b>`
+  const first = visitorFirstName(visitor.attributes)
+  const label = `<b>#${conversation.number} · ${escapeHtml(first)}:</b>`
+  const text = message.text ?? ''
   const files = await filesOf(db, messageId)
-  let lastId: number
+  let lastId = 0
+
+  // FR-33: the whole text, in parts "#142 · Jane (1/2):" when it is longer than one message.
+  // Every part is remembered, so a reply to any of them goes to this conversation (FR-15).
+  const sendText = async () => {
+    const parts = splitText(text, TELEGRAM_LIMIT - `#${conversation.number} · ${first} (99/99): `.length)
+    for (const [i, part] of parts.entries()) {
+      const head = parts.length > 1 ? `<b>#${conversation.number} · ${escapeHtml(first)} (${i + 1}/${parts.length}):</b>` : label
+      lastId = (await api.sendMessage(assignee.tgUserId, `${head} ${escapeHtml(part)}`, { parse_mode: 'HTML' })).message_id
+      await rememberDm(db, assignee.tgUserId, lastId, conversation.id)
+    }
+  }
 
   if (files.length === 0) {
-    lastId = (await api.sendMessage(assignee.tgUserId, `${label} ${escapeHtml(message.text ?? '')}`, { parse_mode: 'HTML' }))
-      .message_id
-    await rememberDm(db, assignee.tgUserId, lastId, conversation.id)
+    await sendText()
   } else {
-    // FR-16: each file as a photo or document; the first one carries the label and the text.
-    lastId = 0
+    // FR-16: each file as a photo or document; the first one carries the label and, if it fits
+    // into a caption, the text. A longer text follows in its own messages (FR-33).
+    const textInCaption = `#${conversation.number} · ${first}: ${text}`.length <= CAPTION_LIMIT
     for (const [i, file] of files.entries()) {
-      const caption = i === 0 ? `${label} ${escapeHtml(truncate(message.text ?? '', CAPTION_TEXT_LIMIT))}`.trim() : label
+      const caption = i === 0 && textInCaption ? `${label} ${escapeHtml(text)}`.trim() : label
       const input = new InputFile(file.data ?? Buffer.alloc(0), file.filename)
       const options = { caption, parse_mode: 'HTML' as const }
       const sent =
@@ -70,6 +83,7 @@ async function relay(db: Db, api: Api, messageId: string): Promise<RelayResult> 
       // FR-15: a reply to any of the files goes to this conversation.
       await rememberDm(db, assignee.tgUserId, lastId, conversation.id)
     }
+    if (!textInCaption && text) await sendText()
   }
 
   await db
@@ -79,16 +93,12 @@ async function relay(db: Db, api: Api, messageId: string): Promise<RelayResult> 
   return 'sent'
 }
 
-/** Telegram captions hold 1024 characters; leave room for the "#142 · Jane:" label. */
-const CAPTION_TEXT_LIMIT = 900
+/** Telegram limits: 4096 characters in a message, 1024 in a caption. */
+const TELEGRAM_LIMIT = 4096
+const CAPTION_LIMIT = 1024
 const PHOTO_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
 const MAX_PHOTO_BYTES = 10 * 1024 * 1024
 
 function isTelegramPhoto(mimeType: string, size: number): boolean {
   return PHOTO_TYPES.has(mimeType) && size <= MAX_PHOTO_BYTES
-}
-
-function truncate(text: string, limit: number): string {
-  const chars = [...text]
-  return chars.length <= limit ? text : `${chars.slice(0, limit - 1).join('')}…`
 }

@@ -29,7 +29,7 @@ export async function takenMessage(
   conversationId: string,
   intro: string,
   options: { withSwitch?: boolean } = {},
-): Promise<{ text: string; reply_markup: InlineKeyboardMarkup }> {
+): Promise<{ text: string; reply_markup: InlineKeyboardMarkup; transcriptFirst: boolean }> {
   const [row] = await db
     .select({ conversation: conversations, visitor: visitors })
     .from(conversations)
@@ -62,19 +62,13 @@ export async function takenMessage(
     return `${escapeHtml(who)}: ${escapeHtml(body)}`
   })
 
-  // Keep the most recent messages that fit into one Telegram message.
+  const reply_markup = conversationButtons(conversation.number, options.withSwitch)
   const budget = TELEGRAM_LIMIT - SAFETY - head.join('\n').length
-  const kept: string[] = []
-  let used = 0
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i]!
-    if (used + line.length + 1 > budget) {
-      kept.unshift('…')
-      break
-    }
-    kept.unshift(line)
-    used += line.length + 1
-  }
+  if (lines.join('\n').length <= budget) return { text: [...head, ...lines].join('\n'), reply_markup, transcriptFirst: false }
 
-  return { text: [...head, ...kept].join('\n'), reply_markup: conversationButtons(conversation.number, options.withSwitch) }
+  // FR-33: it does not fit, and dropping the start would hide what the visitor asked. The whole
+  // conversation goes first as a transcript (split as in FR-23); this message points up to it.
+  head.pop()
+  head.push(`<b>${escapeHtml('The whole conversation so far is above.')}</b>`)
+  return { text: head.join('\n'), reply_markup, transcriptFirst: true }
 }
