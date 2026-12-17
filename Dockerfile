@@ -1,4 +1,7 @@
-FROM node:22-alpine AS build
+# The JavaScript is built once, on the build machine's own CPU (no emulation): the output and the
+# production node_modules are the same for amd64 and arm64, since no dependency is native.
+# Only the small final stage below is made per platform.
+FROM --platform=$BUILDPLATFORM node:22-alpine AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
