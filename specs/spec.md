@@ -7,7 +7,7 @@ This is the source of truth for what Chadder does. Contracts between components 
 Chadder is an open source helpdesk: a visitor writes in a widget on a website, and a small team replies straight from Telegram, with no separate CRM or web admin panel.
 
 - **Problem.** Small B2B teams need to handle website enquiries quickly and together. A full helpdesk is overkill for them, and the whole team already lives in Telegram.
-- **Solution.** A website widget plus a Telegram bot. A new conversation arrives as a card in the team group chat. Any member can take it and talk to the visitor through a private chat with the bot.
+- **Solution.** A website widget plus a Telegram bot. A new conversation arrives as a card in the team group chat. Any member can take it and talk to the visitor through a private chat with the bot or, in topics mode, in the visitor's own topic in the group.
 - **Audience.** Teams of 2–15 people who handle website visitor enquiries.
 - **Distribution.** Self-hosted, MIT license. Each team deploys its own instance with one command, on its own server and with its own bot. One instance serves one website and one Telegram group.
 
@@ -22,6 +22,9 @@ Chadder is an open source helpdesk: a visitor writes in a widget on a website, a
 | Conversation (session) | One exchange between a visitor and the team, from the first message to the end. One conversation has one card, however many messages it contains |
 | Conversation card | The bot's message in the team chat: visitor data, first message, status and buttons |
 | Identity mode | How Chadder learns who the visitor is: a signed identity token or anonymous mode (see "Visitor identification") |
+| Delivery mode | Where operators talk to visitors: in a private chat with the bot (`dm`, the default) or in a topic per visitor in the team group (`topics`), see "Topics mode" |
+| Visitor topic | In topics mode, the topic of the team group that belongs to one visitor: their cards, their messages and the team's replies |
+| Internal note | A message from the team in a visitor topic that the visitor never sees (FR-41) |
 
 ## User scenarios
 
@@ -86,6 +89,29 @@ Nine scenarios cover the first version: five main ones and four edge cases. The 
 - **Given:** the database contains conversation history.
 - **When:** the bot is removed from the team chat and later added back.
 - **Then:** while the bot is gone, visitor messages are stored in the database and the widget shows "Waiting for an operator". When the bot returns, it posts a summary and reposts the cards of all unfinished conversations. The full history, including old conversations, is available in History.
+
+Topics mode (release 0.3) adds three scenarios.
+
+**SC-10. Topics mode: a conversation in the visitor's topic**
+
+- **Given:** `telegram.mode: topics`, topics are turned on in the team group, and the bot is an admin with the "Manage topics" right.
+- **When:** a visitor writes for the first time.
+- **Then:** the bot creates a topic named after the visitor and posts the card there. The visitor's messages appear in that topic. An operator presses "Take chat" and writes in the topic; the visitor sees the reply in the widget. Nobody needs the private chat with the bot.
+- **And when** the conversation ends, the topic is closed. The same visitor's next message reopens it with a new card.
+
+**SC-11. Topics mode: another member writes in the topic**
+
+- **Given:** topics mode, and @ilyas has taken the conversation.
+- **When:** @anna writes in the visitor's topic.
+- **Then:** the visitor does not see it. It is kept as an internal note, marked in the topic and shown in History. Only @ilyas's messages reach the visitor, and a message from anyone, @ilyas included, that starts with `//` is a note too.
+- **And if** the conversation is still New, nobody's message reaches the visitor: the bot asks to take the chat first.
+
+**SC-12. Switching the delivery mode**
+
+- **Given:** operators have open conversations in their private chats with the bot.
+- **When:** the config is changed to `telegram.mode: topics` and Chadder is restarted.
+- **Then:** the open conversations continue and finish in the private chats; new conversations go to topics. Nothing is lost or sent twice.
+- **And if** the mode is switched back, it works the same way the other round. The topics stay in the group as an archive and are reused when topics mode returns.
 
 ## Conversation flow
 
@@ -213,6 +239,35 @@ Started 27 Nov 14:02 · Finished by @ilyas · 14 min
 
 A Telegram message holds up to 4096 characters. A long transcript is split into several messages; if there would be more than five, the bot sends a chat-142.txt file instead.
 
+## Topics mode
+
+Release 0.3 adds a second delivery mode (FR-36). In private-chat mode (`telegram.mode: dm`, the default, everything above) an operator talks to all their visitors in one private chat with the bot, and FR-15 decides where each message goes. In topics mode (`telegram.mode: topics`) each visitor has a topic in the team group, and the card, the visitor's messages and the team's replies all live there. A message goes to the visitor whose topic it is written in, so it cannot reach the wrong visitor, and the whole team sees every conversation as it happens. The trade-offs: there is no private conversation between one operator and a visitor, and all messages share the group's Telegram rate limit.
+
+```text
+Team group with topics
+├─ General
+├─ Jane Doe · Acme GmbH                    ← one topic per visitor
+│    🆕 New chat! · #142 …  [Take chat] [Assign]
+│    Jane: Are you there?
+│    @ilyas: Hi Jane! Which file format?   → reaches the visitor
+│    @anna: She's on the pro plan  ✍       → internal note
+└─ Marco Rossi · Example AG  (closed)      ← finished; reopens with Marco's next message
+```
+
+| Event | Where | Text |
+| --- | --- | --- |
+| Visitor's first conversation in topics mode | Team group | A new topic "Jane Doe · Acme GmbH" with the card in it |
+| Visitor message | Visitor topic | Jane: \<text>; a long one in parts: Jane (1/2): \<text> |
+| Conversation taken | Visitor topic | The card is edited: 💬 Chat #142 · Already taken by @ilyas, buttons Finish chat, Release, Assign |
+| Admin assigned the conversation | Visitor topic | @admin assigned chat #142 to @anna. |
+| Internal note (FR-41) | Visitor topic | ✍ reaction on the note; if the group does not allow it, a reply: 📝 Internal note: not sent to the visitor. |
+| Message in a New conversation | Visitor topic, as a reply | 📝 Not sent: take the chat first. [✋ Take chat] |
+| Message in the topic of a finished conversation | Visitor topic, as a reply | Not sent: chat #142 is finished. The visitor's next message reopens this topic. |
+| Message in a topic whose open conversation is handled in private chat (FR-42) | Visitor topic, as a reply | Not sent: chat #142 is handled in private chat by @ilyas. |
+| Operator finished the conversation | Visitor topic | The card is edited to "Finished", then the topic is closed |
+| Visitor ended the conversation | Visitor topic | 🔚 Jane ended chat #142. Then the topic is closed |
+| Topics mode cannot work (FR-37) | General | ⚠️ Topics mode needs topics turned on in this group and the "Manage topics" admin right for me. Until then, new chats are handled in private chat. |
+
 ## Functional requirements
 
 ### Widget
@@ -276,6 +331,22 @@ How the visitor is identified is described in "Visitor identification"; what the
 - **FR-24.** Only members of the team chat can use the bot. Membership is checked with `getChatMember` on every action (cached for 5 minutes).
 - **FR-25.** "Check chat" on a taken conversation starts watching: the bot sends the presser the transcript and then copies of every new message in the conversation. The watcher cannot reply to the visitor. Watching ends with "Stop watching" or when the conversation ends. The assignee does not see the watchers.
 
+### Topics mode
+
+Release 0.3 (see "Topics mode"). The requirements above describe private-chat mode; these say what changes in topics mode.
+
+- **FR-36.** `telegram.mode` sets where operators talk to visitors: `dm` (the private chat with the bot, the default) or `topics` (a topic per visitor in the team group). Each conversation records the mode it started in (`Conversation.delivery_mode`) and keeps it until it is finished, whatever the config says later (FR-42). For a conversation in topics mode these do not apply: the private-chat parts of SC-3, SC-4 and FR-14 (the "You took chat" message, "Switch to #142", having to start the bot before taking a chat), the previews and "View chat" of FR-12, FR-15, Check chat (FR-25: the whole group sees the topic), FR-32 and the "You took chat" part of FR-33. History (FR-22) works the same in both modes.
+- **FR-37.** Topics mode needs topics turned on in the team group and the bot to be an admin with the "Manage topics" right. The bot then receives every message in the group (it is already an admin for FR-19). Chadder checks this at startup, after /setup and whenever Telegram refuses a topic call. If something is missing, it logs that, posts the warning from "Topics mode" in General (at most once an hour) and starts new conversations in private-chat mode until it is fixed, so no visitor is left without an answer. Turning topics on in a basic group makes it a supergroup with a new chat id; Chadder follows the `migrate_to_chat_id` update.
+- **FR-38.** Each visitor has one topic (`Visitor.tg_topic_id`), created with their first conversation in topics mode. Its title is the values of the first two card lines (FR-6) joined by " · ", for example "Jane Doe · Acme GmbH", cut to 128 characters, or "Visitor #142" when both are empty; the bot renames the topic when they change. Later conversations of the visitor use the same topic: it is closed when a conversation finishes and reopened with the next one, and a closed topic accepts messages from admins only. If the topic was deleted, the bot creates a new one for the visitor and posts the card of the open conversation there.
+- **FR-39.** In topics mode the card (FR-9) is posted in the visitor topic, one per conversation, and edited when the status changes (FR-11). Buttons: New — "Take chat" and "Assign"; Taken — "Finish chat", "Release" and "Assign". Every visitor message is posted in the topic as it arrives (`Jane: <text>`, long texts in parts as in FR-33, files as in FR-16), so the card keeps only the first message. Taking a conversation only edits the card. An assignment is announced in the topic, which notifies the new assignee. The assignee never needs the private chat with the bot, so the Assign list (FR-14) also includes members who have pressed a button or written in the group.
+- **FR-40.** A message written in a visitor topic goes to that visitor's open conversation; there is nothing to pick and no active conversation. Only the assignee's messages reach the visitor, as in private-chat mode, so the team always knows who is answering:
+  - Messages from other members are internal notes (FR-41), and so is any message that starts with `//`, the assignee's included.
+  - While the conversation is New, no message is sent: it is kept as a note, and the bot replies "Not sent: take the chat first" with a "Take chat" button. Only the assignee can finish or release the conversation (FR-17).
+  - Commands, bot messages and Telegram service messages are never sent. Messages in General or in a topic that belongs to no visitor are ignored. A message in the topic of a finished conversation, or of a visitor whose open conversation is in private-chat mode, is not sent, and the bot says why.
+  - As in FR-15, a message, or a file that has finished downloading, is saved only if at that moment the conversation is still open and its author is still the assignee; otherwise it stays a note.
+- **FR-41.** Internal notes are saved with the conversation (`Message.visibility: internal`), so History has them, marked "📝" in transcripts. They are never returned by the widget API or sent over the WebSocket; this is filtered in one place and covered by a test. The bot marks each note in the topic with the ✍ reaction; if the group does not allow that reaction, it replies to the note with "📝 Internal note: not sent to the visitor."
+- **FR-42.** A change of `telegram.mode` applies to conversations created after the restart. Open conversations finish in the mode they started in; nothing is moved, copied or sent twice. After a switch to `dm` the topics stay in the group as an archive and are used again if topics mode returns. After a switch to `topics` earlier conversations are not copied into topics: the first card in a visitor's new topic links to their previous conversation as usual (FR-18), and History has the full transcripts.
+
 ## Data model and statuses
 
 The model has ten entities and is stored in PostgreSQL. Chadder's database is the single source of truth: history does not depend on what is left in Telegram. `workspace_id` is there from the start so that a multi-tenant mode can be added later.
@@ -283,10 +354,10 @@ The model has ten entities and is stored in PostgreSQL. Chadder's database is th
 | Entity | Key fields |
 | --- | --- |
 | Workspace | id, name, public_key (the widget's siteKey), session_secret (signs visitorTokens), last_conversation_number, tg_group_id, bot_in_group (yes/no) |
-| Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at |
+| Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at, tg_topic_id (the visitor topic in topics mode, FR-38) |
 | Operator | id, workspace_id, tg_user_id, tg_username, display_name, active_conversation_id, left_group_at |
-| Conversation | id, number, workspace_id, visitor_id, status, assignee_id, assignment_note (how the assignee got it, shown on the card), finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, created_at, finished_at |
-| Message | id, conversation_id, author_type (visitor / operator / system), author_id, text, client_message_id (visitor messages, unique per visitor, FR-31), tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |
+| Conversation | id, number, workspace_id, visitor_id, status, assignee_id, assignment_note (how the assignee got it, shown on the card), finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, delivery_mode (dm / topics, the mode it started in, FR-36; dm for conversations from before release 0.3), created_at, finished_at |
+| Message | id, conversation_id, author_type (visitor / operator / system), author_id, visibility (public / internal: an internal note, FR-41; public by default), text, client_message_id (visitor messages, unique per visitor, FR-31), tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |
 | Watcher | id, conversation_id, operator_id, created_at (watchers from Check chat; deleted on Stop watching and when the conversation ends) |
 | Attachment | id, message_id (empty until the message is sent), filename, mime_type, size, data (bytea when `storage.files: postgres`) or s3_key (when s3) |
 | DmMessage | tg_chat_id, tg_message_id, conversation_id: which conversation each message in an operator's private chat belongs to (relayed messages and files, notices, the "You took chat" message, the operator's own messages); used for replies (FR-15). Telegram message ids are unique per chat, but start over with a new bot, so the latest record wins |
@@ -397,11 +468,21 @@ On first start Chadder creates its workspace and generates two values, both stor
 | `DATABASE_URL` | PostgreSQL connection |
 | `S3_*` | Only when `storage.files: s3` |
 
+Where operators talk to visitors is set in the `telegram` block of the config (release 0.3, see "Topics mode"). Switching the mode is a config change and a restart (FR-42).
+
+```yaml
+telegram:
+  mode: dm                 # dm | topics: private chat with the bot, or a topic per visitor in the group
+```
+
+Topics mode also needs two settings in Telegram: topics turned on in the group settings, and the "Manage topics" right for the bot as a group admin (FR-37). The README describes both.
+
 ## Data privacy
 
 Visitor data is stored only in the database on the server of the team that deployed Chadder.
 
 - The only external place is Telegram. Cards and messages pass through its servers, and group chats are not end-to-end encrypted. This is a deliberate trade-off and is documented in the README.
+- In topics mode every group member sees every conversation and every internal note as it happens. In private-chat mode the messages are in the assignee's private chat (and with watchers), though History is open to all members.
 - No analytics, no telemetry, no external error trackers such as Sentry.
 - Logs contain only conversation IDs and technical events: no names, emails, phone numbers or message texts.
 - Transcripts are kept indefinitely; the widget links to the site's privacy policy (`widget.privacyPolicyUrl`).
@@ -415,6 +496,7 @@ Visitor data is stored only in the database on the server of the team that deplo
 - Messages between the widget and Telegram are delivered in under 2 s.
 - Widget size up to 50 KB gzipped. The widget does not block page load and is isolated from the page's CSS (Shadow DOM).
 - The Telegram API rate-limits requests, so outgoing messages go through a queue with retries.
+- In topics mode all messages go to one group, which Telegram limits to about 20 messages a minute. The queue waits as long as Telegram asks (`retry_after`), so under load a message can take longer than 2 s to appear in the group, but none is lost and a conversation's messages keep their order.
 - Security: visitor data is verified by the identity token signature (HS256); Chadder never receives the website's sessions or passwords; the widget accepts requests only from allowed origins (CORS / Origin); visitor messages are rate-limited (20 messages and 10 uploads per minute per visitor).
 - Where and how visitor data is stored is covered in "Data privacy".
 
@@ -425,6 +507,7 @@ Visitor data is stored only in the database on the server of the team that deplo
 - Other channels: email, WhatsApp, social networks.
 - Chatbots, AI auto-replies, reply templates.
 - Auto-assignment and skill-based queues.
+- Topics in the private chat with the bot (Bot API 9.3 and later). Each operator would get a topic per conversation in their own private chat, but the feature is still unstable and keeps the conversation away from the rest of the team; topics in the group (release 0.3) cover the same need.
 - Working hours, auto-replies, email notifications and reminders about idle conversations. Also no SaaS mode (one instance for many teams), no custom widget themes or CSS, and no asymmetric token signing (RS256, JWKS).
 
 ## Acceptance criteria
@@ -466,6 +549,17 @@ The first version is done when every item passes on a test website with the widg
 - [ ] After `Chadder.logout()` and a login as another user without a reload, the widget shows nothing of the first user (FR-35).
 - [ ] All of the above, checked end to end with a real bot, two operators and two visitors, in Telegram on desktop and on a phone.
 
+### Release 0.3: topics mode
+
+- [ ] With `telegram.mode: topics`, a visitor's first message creates a topic with the card; the visitor's messages appear in it, and the assignee's messages in it reach the visitor (SC-10, FR-38, FR-39, FR-40).
+- [ ] A visitor has one topic: finishing a conversation closes it, the next conversation reopens it, and a deleted topic is created again with the card of the open conversation (FR-38).
+- [ ] Messages from members other than the assignee, messages in a New conversation and messages starting with `//` never reach the visitor and are marked as notes (SC-11, FR-40, FR-41).
+- [ ] Internal notes never appear in the widget API or over the WebSocket; History shows them marked "📝" (FR-41).
+- [ ] Without topics turned on or without the "Manage topics" right, Chadder says so in the log and in the group, and new conversations work in private-chat mode (FR-37).
+- [ ] Switching `telegram.mode` both ways keeps open conversations in the mode they started in, with nothing lost or sent twice (SC-12, FR-42).
+- [ ] 30 visitor messages within one minute across three conversations all appear in the group, in order within each conversation.
+- [ ] All of the above, checked end to end with a real bot, two operators and two visitors, in Telegram on desktop and on a phone.
+
 ## Work plan
 
 The agent works through the tasks in order, one per session: task → tests → review → commit. Tasks 2–10 are verified without the widget, using HTTP requests and a test bot in a test group. The whole product is built and tested on mock data: the test website from task 12 issues identity tokens for fictional users.
@@ -505,7 +599,20 @@ The same way of working: one task per session, tests first. The order puts what 
 | 24 | Switching users on the website: `Chadder.logout()`, `init()` again, reset on a token for another user | FR-35 | Logout and a login as another user without a reload show nothing of the first |
 | 25 | Release 0.2.0 and the end-to-end check | Release 0.2 criteria | Every item of "Release 0.2: reliability" passes with a real bot |
 
-Planned next, each with its spec written before it starts: **0.3**, the widget (sending, sent and failed states with retry, End chat errors, a full resync after reconnecting), the last finished conversation in the widget, and files for the next assignee; **0.4**, the conversation's context from the website, the conversation queue in Telegram, reminders and working hours.
+### Release 0.3: topics mode
+
+Starts after release 0.2 is out. The same way of working: one task per session, tests first.
+
+| # | Task | Covers | How to verify |
+| --- | --- | --- | --- |
+| 26 | `telegram.mode` in the config; `Conversation.delivery_mode`, `Visitor.tg_topic_id`, `Message.visibility`; the topics check at startup and after /setup, the warning and private-chat mode as the fallback | FR-36, FR-37, FR-42 | Tests: a missing right gives the warning and a conversation in private-chat mode; a mode switch keeps open conversations where they started |
+| 27 | Visitor topics: create, reuse, close, reopen, rename, create again when deleted; the card in the topic with its buttons; visitor messages posted in the topic; the group rate limit in the send queue | FR-38, FR-39 | SC-10; 30 messages in a minute arrive in order |
+| 28 | Operator messages in topics: only the assignee reaches the visitor, the check when saved, files both ways | FR-40 | SC-10, SC-11: messages from the assignee, another member, in a New conversation and in a closed topic |
+| 29 | Internal notes: `visibility`, the ✍ reaction or the reply, `//`, the filter in the widget API and WebSocket, notes in History | FR-41 | SC-11; the widget API never returns a note |
+| 30 | Topics mode edge cases: the Assign announcement, an operator leaving, the bot removed and added back, End chat from the widget | FR-19, FR-20, FR-39 | SC-6, SC-8 and SC-9 in topics mode |
+| 31 | Release 0.3.0 and the end-to-end check | Release 0.3 criteria | Every item of "Release 0.3: topics mode" passes with a real bot |
+
+Planned next, each with its spec written before it starts: **0.4**, the widget (sending, sent and failed states with retry, End chat errors, a full resync after reconnecting), the last finished conversation in the widget, and files for the next assignee; **0.5**, the conversation's context from the website, the conversation queue in Telegram, reminders and working hours.
 
 ## Open questions
 

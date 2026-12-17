@@ -55,6 +55,8 @@ type Attachment = {
 
 `POST /session` returns `{ visitorToken, anonymousId?, locale, formNeeded, widget: WidgetSettings, conversation: Conversation | null }`, where `locale` is the widget language (the token's `locale` if Chadder speaks it, otherwise `widget.defaultLocale`; always the default in anonymous mode) and `WidgetSettings` is `{ color, position, greeting, defaultLocale, privacyPolicyUrl, anonymousForm }` from the config (`greeting` is `null` when the config has none: the widget greets in the visitor's language; `anonymousForm` is `[]` in token mode); `GET /conversation` returns `{ conversation: Conversation | null }`; `POST /messages` returns `{ message, conversation }`.
 
+Internal notes (`visibility: internal`, FR-41) are never part of these shapes: no endpoint returns them and no WebSocket event carries them, so `Message` has no visibility field.
+
 When a conversation ends, Chadder adds a `system` message with the closing text from "Card and bot messages" in the spec. It is stored in English; the widget translates it in task 15 (FR-26).
 
 ### Error codes
@@ -121,8 +123,8 @@ The widget also compares every new session with the current one (by `visitorId`)
 | `assign:<id>` | Assign: the bot sends the admin the operator list in a private chat |
 | `assign_to:<id>:<operatorId>` | Operator picked in the Assign list |
 | `check:<id>` | Check chat |
-| `finish:<id>` | Finish conversation |
-| `release:<id>` | Release |
+| `finish:<id>` | Finish conversation; in topics mode also "Finish chat" on the card |
+| `release:<id>` | Release; in topics mode also on the card |
 | `unwatch:<id>` | Stop watching |
 | `switch:<id>` | Pick the conversation plain messages go to (from the /switch list, or "Switch to #142" in an assignment notice) |
 | `send:<pendingId>:<id>` | "Which chat is this for?": send the waiting message to chat #id (FR-15). `<pendingId>` is the PendingDm id |
@@ -145,6 +147,17 @@ Bot commands:
 Watchers (Check chat, FR-25) get copies as `👀 #142 · Jane: <text>` and `👀 #142 · @anna: <text>`; replying to them is refused. History pages edit the message in place; a transcript is plain text, split into up to five messages of 4096 characters, otherwise sent as `chat-<n>.txt`.
 
 Relayed visitor messages arrive in the operator's private chat as `#142 · Jane: <text>`, a text over one Telegram message in parts `#142 · Jane (1/2): <text>`; files arrive as photos (JPEG, PNG, WebP up to 10 MB) or documents with that label as the caption, and a text that does not fit into the caption follows as its own messages (FR-33). Photos and documents the operator sends go to the visitor, with the caption as the text; other media (voice, video, stickers) get a note. Where an operator's message goes is set by FR-15: a reply goes to the conversation of the replied message (looked up in DmMessage, never parsed from the text); a plain message goes to the active conversation; otherwise the bot asks "Which chat is this for?".
+
+### Topics mode (release 0.3)
+
+With `telegram.mode: topics` (FR-36) the rules above for the private chat apply only to conversations that started in private-chat mode. For conversations in topics mode:
+
+- **Topics.** The bot creates the visitor topic with `createForumTopic` in the team group and stores its `message_thread_id` as `Visitor.tg_topic_id`; it uses `editForumTopic` to rename it, `closeForumTopic` when a conversation finishes and `reopenForumTopic` when the next one starts (FR-38). Every message for the conversation is sent with that `message_thread_id`. If Telegram answers that the thread does not exist, the bot creates a new topic, stores the new id and posts the card of the open conversation there.
+- **Card.** Posted in the visitor topic. New: `take:<id>`, `assign:<id>`. Taken: `finish:<id>`, `release:<id>`, `assign:<id>`. No `view:<id>` and no `check:<id>` (FR-39).
+- **Visitor messages.** Posted in the topic as `Jane: <text>`, long texts as `Jane (1/2): <text>`; files as photos or documents with that label as the caption, as in the private chat (FR-33). They go through the send queue in the conversation's order; the queue honours `retry_after` from Telegram.
+- **Team messages.** A `message` update in the team group with a `message_thread_id` equal to a visitor's `tg_topic_id` belongs to that visitor's open conversation (FR-40). It is sent to the visitor when the conversation is in topics mode and taken, the author is the assignee, and the text does not start with `//`. Text, photos and documents are sent; other media get a note. Everything else from a member is saved as an internal note and marked with the `✍` reaction (`setMessageReaction`), or with a reply when the group does not allow that reaction (FR-41). Commands, messages from bots and service messages (topic created, closed, reopened, renamed) are never sent or saved as notes. Messages in General or in other topics are ignored.
+- **Commands.** `/finish` in a visitor topic finishes that visitor's open conversation, with the same rights as the "Finish chat" button.
+- **Checks.** At startup, after `/setup` and when a topic call is refused, Chadder calls `getChat` (`is_forum` must be true) and `getChatMember` for the bot (`can_manage_topics` must be true). Otherwise it uses private-chat mode for new conversations and posts the warning from "Topics mode" in the spec in General, at most once an hour (FR-37).
 
 ## Website → Chadder (identity token)
 
