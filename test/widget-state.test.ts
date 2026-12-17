@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { afterSend, applyEvent, canEnd, emptyChat, fromConversation, statusLine, systemText, unreadCount } from '../widget/src/state.js'
+import { afterSend, applyEvent, canEnd, emptyChat, fromConversation, pendingFor, statusLine, systemText, unreadCount, uuid } from '../widget/src/state.js'
 import { textsFor } from '../widget/src/texts.js'
 import type { Conversation, Message } from '../widget/src/types.js'
 
@@ -113,5 +113,21 @@ describe('closing message in the visitor language (FR-26)', () => {
 
   it('an unknown system message keeps the text from the server', () => {
     expect(systemText(closing(null, null), textsFor('fr'))).toBe('English text')
+  })
+})
+
+describe('FR-31: the same draft keeps its clientMessageId', () => {
+  let n = 0
+  const newId = () => `id-${++n}`
+
+  it('a retry of the same text reuses the id; a changed draft gets a new one', () => {
+    const first = pendingFor(null, 'Hello', null, newId)
+    expect(pendingFor(first, 'Hello', null, newId).clientMessageId).toBe(first.clientMessageId)
+    expect(pendingFor(first, 'Hello!', null, newId).clientMessageId).not.toBe(first.clientMessageId)
+    expect(pendingFor(first, 'Hello', 'a.png:10:1', newId).clientMessageId).not.toBe(first.clientMessageId)
+  })
+
+  it('uuid() gives a v4 UUID', () => {
+    expect(uuid()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
   })
 })

@@ -90,3 +90,29 @@ export function systemText(
   if (message.systemEvent === 'finished_by_visitor') return t.finishedByVisitor
   return message.text ?? ''
 }
+
+/** A message being sent: its id stays the same while the same draft is retried (FR-31). */
+export interface PendingSend {
+  clientMessageId: string
+  text: string
+  fileKey: string | null
+}
+
+/**
+ * The id for sending this draft: the same as last time if this exact draft failed before (the
+ * server may have saved it; the answer got lost), a new one otherwise.
+ */
+export function pendingFor(previous: PendingSend | null, text: string, fileKey: string | null, newId: () => string): PendingSend {
+  if (previous && previous.text === text && previous.fileKey === fileKey) return previous
+  return { clientMessageId: newId(), text, fileKey }
+}
+
+/** A random UUID (v4); crypto.randomUUID is missing on plain-http pages. */
+export function uuid(): string {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  const b = crypto.getRandomValues(new Uint8Array(16))
+  b[6] = (b[6]! & 0x0f) | 0x40
+  b[8] = (b[8]! & 0x3f) | 0x80
+  const h = [...b].map((x) => x.toString(16).padStart(2, '0')).join('')
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
+}

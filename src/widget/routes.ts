@@ -19,7 +19,7 @@ import { notifyWatchers, watcherChats } from '../bot/watchers.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
 import type { Db } from '../db/client.js'
 import { verifyIdentityToken } from '../identity/token.js'
-import type { Outbox } from '../queue.js'
+import type { Outbox, TxOutbox } from '../queue.js'
 import type { Workspace } from '../workspace.js'
 import { anonymousIdFrom, externalIdOf, formNeeded, validateForm } from './anonymous.js'
 import {
@@ -62,6 +62,7 @@ const sessionBody = z.object({
 
 const messageBody = z
   .object({
+    clientMessageId: z.uuid().optional(),
     text: z.string().trim().max(MAX_MESSAGE_LENGTH).optional(),
     attachmentIds: z.array(z.uuid()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
   })
@@ -180,6 +181,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       )
     }
     let result: Awaited<ReturnType<typeof addVisitorMessage>>
+    let jobs: TxOutbox | undefined
     try {
       result = await addVisitorMessage(db, {
         workspaceId: workspace.id,
@@ -187,6 +189,17 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
         text: body.data.text || null,
         attachmentIds: body.data.attachmentIds,
         pageUrl: session.pageUrl,
+        clientMessageId: body.data.clientMessageId,
+        // FR-21: the job that brings the message to Telegram is saved with it, in one transaction.
+        // New conversation: the card appears and its counter follows (FR-9, FR-12).
+        // Taken conversation: the message goes to the operator's private chat (FR-15).
+        inTransaction: outbox
+          ? async (tx, { conversation, messageId }) => {
+              jobs = outbox.inTransaction(tx)
+              if (conversation.status === 'new') await jobs.card(conversation.id)
+              else await jobs.relay(conversation.id, messageId)
+            }
+          : undefined,
       })
     } catch (e) {
       if (e instanceof AttachmentError) {
@@ -194,18 +207,18 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       }
       throw e
     }
+    if (result.duplicate) {
+      // FR-31: sent before; nothing new was saved or queued.
+      request.log.info({ conversationId: result.conversation.id }, 'visitor message repeated')
+      return reply.code(200).send({ message: result.message, conversation: result.conversation })
+    }
     request.log.info(
       { conversationId: result.conversation.id, created: result.created },
       'visitor message stored',
     )
-    // New conversation: the card appears and its counter follows (FR-9, FR-12).
-    // Taken conversation: the message goes to the operator's private chat (FR-15).
     if (outbox) {
       const conversationId = result.conversation.id
-      const job =
-        result.conversation.status === 'new'
-          ? outbox.card(conversationId)
-          : outbox.relay(conversationId, result.message.id)
+      const job = jobs?.afterCommit()
       // FR-25: watchers get a copy of every new message.
       const body = [result.message.text ?? '', ...result.message.attachments.map((a) => `📎 ${a.filename}`)]
         .filter(Boolean)

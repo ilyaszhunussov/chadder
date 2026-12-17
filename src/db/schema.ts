@@ -129,12 +129,15 @@ export const messages = pgTable(
     // Operator id for operator messages and for the closing message of a chat an operator finished; otherwise null.
     authorId: uuid('author_id').references(() => operators.id, { onDelete: 'set null' }),
     text: text('text'),
+    // FR-31: the id the widget gave a visitor message, so a resend is recognised.
+    clientMessageId: uuid('client_message_id'),
     tgMessageId: tgId('tg_message_id'),
     deliveredToTgAt: timestamp('delivered_to_tg_at', { withTimezone: true }),
     createdAt: createdAt(),
   },
   (t) => [
     index('messages_conversation_created_idx').on(t.conversationId, t.createdAt),
+    index('messages_client_message_id_idx').on(t.clientMessageId),
     // FR-30: an operator's Telegram message is saved once, even when its update is handled again.
     uniqueIndex('messages_operator_tg_message_unique')
       .on(t.conversationId, t.tgMessageId)

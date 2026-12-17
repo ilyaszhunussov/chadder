@@ -87,8 +87,13 @@ export class ChadderClient {
     return (await this.request<{ conversation: Conversation | null }>('GET', '/api/widget/conversation')).conversation
   }
 
-  async send(text: string, attachmentIds: string[] = []): Promise<{ message: Message; conversation: Conversation }> {
-    return this.request('POST', '/api/widget/messages', { text: text || undefined, attachmentIds })
+  /** FR-31: clientMessageId stays the same when the same message is sent again after a failure. */
+  async send(
+    text: string,
+    attachmentIds: string[] = [],
+    clientMessageId?: string,
+  ): Promise<{ message: Message; conversation: Conversation }> {
+    return this.request('POST', '/api/widget/messages', { clientMessageId, text: text || undefined, attachmentIds })
   }
 
   async upload(file: File): Promise<Attachment & { attachmentId: string }> {

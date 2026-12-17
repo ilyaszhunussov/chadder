@@ -1,6 +1,11 @@
 // Send queue on pg-boss, in the same PostgreSQL database (no Redis). Outgoing Telegram
 // calls go through it so they survive Telegram outages and rate limits (FR-21).
+import { sql, type SQL } from 'drizzle-orm'
 import { PgBoss } from 'pg-boss'
+import type { Db } from './db/client.js'
+
+/** A transaction of ours, so a job can be saved together with the data it is about. */
+export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
 export const CARD_SYNC = 'card-sync'
 export const DM_RELAY = 'dm-relay'
@@ -33,8 +38,21 @@ export async function startQueue(
   return boss
 }
 
+/** Jobs saved inside the caller's transaction: they exist exactly when the transaction commits. */
+export interface TxOutbox {
+  card(conversationId: string): Promise<void>
+  relay(conversationId: string, messageId: string): Promise<void>
+  /** Call after the commit (the inline outbox in tests runs its work then). */
+  afterCommit(): Promise<void>
+}
+
 /** Everything Chadder sends to Telegram goes through here. */
 export interface Outbox {
+  /**
+   * FR-21: card and relay jobs saved in the same transaction as the visitor message, so a
+   * message the widget got 201 for always reaches Telegram.
+   */
+  inTransaction(tx: Tx): TxOutbox
   /** Post or update the conversation card in the team group (FR-9, FR-11, FR-12). */
   card(conversationId: string): Promise<void>
   /** Deliver a visitor message to the assigned operator's private chat (FR-15). */
@@ -46,8 +64,35 @@ export interface Outbox {
   notify(conversationId: string, chatId: number, text: string, chatButtonsOf?: string): Promise<void>
 }
 
+/**
+ * pg-boss runs its INSERT through this, inside our transaction. Its SQL uses $1…$n; drizzle
+ * gets the same text with the values bound as parameters.
+ */
+export function txExecutor(tx: Tx) {
+  return {
+    async executeSql(text: string, values: unknown[] = []) {
+      const parts = text.split(/\$(\d+)/)
+      const chunks: SQL[] = parts.map((part, i) => (i % 2 === 0 ? sql.raw(part) : sql`${values[Number(part) - 1]}`))
+      const result = await tx.execute(sql.join(chunks))
+      return { rows: result.rows as unknown[] }
+    },
+  }
+}
+
 export function outbox(boss: PgBoss): Outbox {
   return {
+    inTransaction(tx) {
+      const db = txExecutor(tx)
+      return {
+        async card(conversationId) {
+          await boss.send(CARD_SYNC, { conversationId } satisfies CardSyncJob, { singletonKey: conversationId, db })
+        },
+        async relay(conversationId, messageId) {
+          await boss.send(DM_RELAY, { messageId } satisfies DmRelayJob, { singletonKey: conversationId, db })
+        },
+        async afterCommit() {},
+      }
+    },
     async card(conversationId) {
       // A send refused by the stately policy means a job for this conversation is already
       // waiting and will render the latest state.

@@ -105,11 +105,31 @@ export async function getOpenConversationView(db: Db, visitorId: string): Promis
  */
 export async function addVisitorMessage(
   db: Db,
-  input: { workspaceId: string; visitorId: string; text: string | null; attachmentIds?: string[]; pageUrl?: string },
-): Promise<{ conversation: ConversationView; message: MessageView; created: boolean }> {
-  const { conversation, message, created } = await db.transaction(async (tx) => {
+  input: {
+    workspaceId: string
+    visitorId: string
+    text: string | null
+    attachmentIds?: string[]
+    pageUrl?: string
+    /** FR-31: the widget's id for this message; a second send with it returns the first. */
+    clientMessageId?: string
+    /** FR-21: runs inside the transaction, to save the delivery job together with the message. */
+    inTransaction?: (tx: Tx, saved: { conversation: Conversation; messageId: string }) => Promise<void>
+  },
+): Promise<{ conversation: ConversationView; message: MessageView; created: boolean; duplicate: boolean }> {
+  const { conversation, message, created, duplicate } = await db.transaction(async (tx) => {
     // Serialize writers per visitor so the open-conversation check and insert are atomic.
     await tx.select({ id: visitors.id }).from(visitors).where(eq(visitors.id, input.visitorId)).for('update')
+
+    if (input.clientMessageId) {
+      // FR-31: sent before (the answer got lost on the way): return that message, save nothing.
+      const [before] = await tx
+        .select({ message: messages, conversation: conversations })
+        .from(messages)
+        .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+        .where(and(eq(messages.clientMessageId, input.clientMessageId), eq(conversations.visitorId, input.visitorId)))
+      if (before) return { conversation: before.conversation, message: before.message, created: false, duplicate: true }
+    }
 
     let current = await findOpen(tx, input.visitorId)
     let created = false
@@ -140,11 +160,17 @@ export async function addVisitorMessage(
 
     const [message] = await tx
       .insert(messages)
-      .values({ conversationId: current!.id, authorType: 'visitor', text: input.text })
+      .values({
+        conversationId: current!.id,
+        authorType: 'visitor',
+        text: input.text,
+        clientMessageId: input.clientMessageId ?? null,
+      })
       .returning()
     // FR-16: uploads become part of the message; a foreign or reused id rolls everything back.
     await linkVisitorUploads(tx, input.visitorId, message!.id, input.attachmentIds ?? [])
-    return { conversation: current!, message: message!, created }
+    await input.inTransaction?.(tx, { conversation: current!, messageId: message!.id })
+    return { conversation: current!, message: message!, created, duplicate: false }
   })
 
   const view = await toView(db, conversation)
@@ -152,6 +178,7 @@ export async function addVisitorMessage(
     conversation: view,
     message: view.messages.find((m) => m.id === message.id)!,
     created,
+    duplicate,
   }
 }
 

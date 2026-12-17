@@ -1,7 +1,20 @@
 // The chat widget UI (spec: "Card and bot messages", Figma "Website widget").
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
 import { ApiError, type ChadderClient } from './api.js'
-import { applyEvent, afterSend, canEnd, emptyChat, fromConversation, statusLine, systemText, unreadCount, type ChatState } from './state.js'
+import {
+  applyEvent,
+  afterSend,
+  canEnd,
+  emptyChat,
+  fromConversation,
+  pendingFor,
+  statusLine,
+  systemText,
+  unreadCount,
+  uuid,
+  type ChatState,
+  type PendingSend,
+} from './state.js'
 import { textsFor, type Texts } from './texts.js'
 import type { Attachment, FormField, Message, WidgetSettings } from './types.js'
 
@@ -21,6 +34,8 @@ export function App({ client }: { client: ChadderClient }) {
   const [lastSeen, setLastSeen] = useState<string | null>(() => client.lastSeen())
   const t = textsFor(locale)
   const bodyRef = useRef<HTMLDivElement>(null)
+  // FR-31: the draft being sent and its id, reused if the same draft is sent again after a failure.
+  const pending = useRef<PendingSend | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -66,9 +81,12 @@ export function App({ client }: { client: ChadderClient }) {
     if ((!message && !file) || busy) return
     setBusy(true)
     setError(null)
+    const attempt = pendingFor(pending.current, message, file ? `${file.name}:${file.size}:${file.lastModified}` : null, uuid)
+    pending.current = attempt
     try {
       const ids = file ? [(await client.upload(file)).attachmentId] : []
-      const { conversation } = await client.send(message, ids)
+      const { conversation } = await client.send(message, ids, attempt.clientMessageId)
+      pending.current = null
       setChat((s) => afterSend(s, conversation))
       setText('')
       setFile(null)

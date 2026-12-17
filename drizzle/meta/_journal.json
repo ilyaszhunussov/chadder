@@ -43,6 +43,13 @@
       "when": 1797497874573,
       "tag": "0005_telegram_updates",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797498112772,
+      "tag": "0006_client_message_id",
+      "breakpoints": true
     }
   ]
 }
