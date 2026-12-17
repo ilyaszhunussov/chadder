@@ -134,7 +134,7 @@ describe('SC-4: visitor → operator', () => {
     await take(anna, c.number)
     await jane.say('Once only')
     const [stored] = await db.select().from(messages).where(eq(messages.text, 'Once only'))
-    expect(await relayVisitorMessage(db, bot.api, stored!.id)).toBe('already_sent')
+    expect(await relayVisitorMessage({ db, api: bot.api, config }, stored!.id)).toBe('already_sent')
   })
 })
 

@@ -60,7 +60,7 @@ if (config.env.telegramBotToken) {
   const inbox = new TelegramInbox({ db, botId: bot.botInfo.id, handle: (update) => bot.handleUpdate(update), api: () => bot.api })
   stopInbox = inbox.start()
   telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret), inbox }
-  await startWorkers(boss, { db, api: bot.api, config })
+  await startWorkers(boss, { db, api: bot.api, config, live })
 }
 
 const app = await buildApp({ db, config, workspace, telegram, outbox, live, logger: true })

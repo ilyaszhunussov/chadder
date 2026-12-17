@@ -36,6 +36,8 @@ export class FakeTelegram {
     if (!file) throw new Error('not found')
     return file
   }
+  /** Users who blocked the bot: sending to them fails with 403, as in Telegram (FR-32). */
+  blocked = new Set<number>()
   /** Make the next N calls of a method fail like a Telegram outage (HTTP 500). */
   failures = new Map<string, number>()
   private nextMessageId = 1000
@@ -55,6 +57,9 @@ export class FakeTelegram {
     if (failing > 0) {
       this.failures.set(method, failing - 1)
       return { ok: false, error_code: 500, description: 'Internal Server Error' }
+    }
+    if (['sendMessage', 'sendPhoto', 'sendDocument'].includes(method) && this.blocked.has(p.chat_id as number)) {
+      return { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }
     }
     switch (method) {
       case 'getChatMember': {
@@ -126,6 +131,7 @@ export class FakeTelegram {
   reset(): void {
     this.calls = []
     this.failures.clear()
+    this.blocked.clear()
   }
 
   // --- updates --------------------------------------------------------------------

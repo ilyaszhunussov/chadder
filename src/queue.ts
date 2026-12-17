@@ -3,6 +3,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { PgBoss } from 'pg-boss'
 import type { Db } from './db/client.js'
+import type { TakenJob } from './bot/taken-delivery.js'
 
 /** A transaction of ours, so a job can be saved together with the data it is about. */
 export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
@@ -14,10 +15,11 @@ export interface CardSyncJob {
   conversationId: string
 }
 
-/** Either a visitor message to relay, or a short notice for an operator. */
+/** A visitor message to relay, a short notice for an operator, or the "You took chat" message (FR-32). */
 export type DmRelayJob =
   | { messageId: string }
   | { notice: { chatId: number; text: string; chatButtonsOf?: string; conversationId?: string } }
+  | { taken: TakenJob }
 
 export const RETRY = { retryLimit: 20, retryDelay: 2, retryBackoff: true, retryDelayMax: 300 } as const
 
@@ -62,6 +64,11 @@ export interface Outbox {
    * through the same per-conversation FIFO, so it arrives after the messages before it.
    */
   notify(conversationId: string, chatId: number, text: string, chatButtonsOf?: string): Promise<void>
+  /**
+   * FR-32: the private message with the start of the conversation for the operator who took or
+   * was given it. Same per-conversation FIFO, so it arrives before the messages after it.
+   */
+  taken(job: Omit<TakenJob, 'since'>): Promise<void>
 }
 
 /**
@@ -104,6 +111,11 @@ export function outbox(boss: PgBoss): Outbox {
     async notify(conversationId, chatId, text, chatButtonsOf) {
       await boss.send(DM_RELAY, { notice: { chatId, text, chatButtonsOf, conversationId } } satisfies DmRelayJob, {
         singletonKey: conversationId,
+      })
+    },
+    async taken(job) {
+      await boss.send(DM_RELAY, { taken: { ...job, since: new Date().toISOString() } } satisfies DmRelayJob, {
+        singletonKey: job.conversationId,
       })
     },
   }

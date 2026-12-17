@@ -9,12 +9,30 @@ import { conversations, messages, operators, visitors } from '../db/schema.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
 import { escapeHtml } from './card.js'
 import { rememberDm } from './operator-messages.js'
+import { isPermanentRefusal, markUnreachable, type DeliveryDeps } from './taken-delivery.js'
 
-export type RelayResult = 'sent' | 'already_sent' | 'skipped'
+export type RelayResult = 'sent' | 'already_sent' | 'skipped' | 'unreachable'
 
 export { visitorFirstName } from '../identity/visitor-name.js'
 
-export async function relayVisitorMessage(db: Db, api: Api, messageId: string): Promise<RelayResult> {
+export async function relayVisitorMessage(deps: DeliveryDeps, messageId: string): Promise<RelayResult> {
+  try {
+    return await relay(deps.db, deps.api, messageId)
+  } catch (err) {
+    // FR-32: the operator blocked the bot. The chat goes back to "New"; whoever takes it next
+    // gets the whole conversation, this message included.
+    if (!isPermanentRefusal(err)) throw err
+    const [row] = await deps.db
+      .select({ conversation: conversations })
+      .from(messages)
+      .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+      .where(eq(messages.id, messageId))
+    if (row?.conversation.assigneeId) await markUnreachable(deps, row.conversation.id, row.conversation.assigneeId)
+    return 'unreachable'
+  }
+}
+
+async function relay(db: Db, api: Api, messageId: string): Promise<RelayResult> {
   const [row] = await db
     .select({ message: messages, conversation: conversations, visitor: visitors, assignee: operators })
     .from(messages)

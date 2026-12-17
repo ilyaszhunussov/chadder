@@ -37,7 +37,6 @@ import {
 import { botRemoved, botReturned, isInChat, memberJoined, memberLeft } from './group-events.js'
 import { historyPage, packTranscript, periodPicker, transcriptText, type Period } from './history.js'
 import { isWatching, notifyWatchers, unwatch, watch, watcherChats } from './watchers.js'
-import { takenMessage } from './taken-message.js'
 import { chatKeyboard, pressedButton, switchedText, type Pressed, type View } from './chat-keyboard.js'
 import type { OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
@@ -576,13 +575,6 @@ export function createBot({
     await switchTo(ctx.from!.id, operatorId, chat)
   }
 
-  /** After an assignment or handover: where the operator's messages go now (FR-14, FR-15). */
-  const keepActiveText = async (operatorId: string, number: number) => {
-    const [me] = await db.select().from(operators).where(eq(operators.id, operatorId))
-    const active = (await myOpenChats(db, operatorId)).find((c) => c.id === me?.activeConversationId)
-    return active && active.number !== number ? texts.assignedKeepActive(number, active.number) : texts.assignedPick(number)
-  }
-
   /** "Which chat is this for?": the operator picked chat #n for a waiting message (FR-15). */
   const sendPendingTo = async (ctx: Context, pendingId: string, number: number) => {
     const me = await findOperator(db, workspaceId, ctx.from!.id)
@@ -669,15 +661,8 @@ export function createBot({
         await refreshCard(conversation.id)
         await live.assigneeChanged(conversation.id)
         await answer(ctx, { text: texts.tookToast(conversation.number) })
-        const dm = await takenMessage(db, config, conversation.id, texts.tookDmIntro(conversation.number))
-        await sendPrivately(ctx.from.id, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup }, conversation.id)
-        await sendWithChats(
-          ctx.from.id,
-          me.id,
-          texts.switched(conversation.number, await visitorNameOf(conversation.id)),
-          undefined,
-          conversation.id,
-        )
+        // FR-32: the start of the conversation goes through the queue, with retries.
+        await outbox?.taken({ conversationId: conversation.id, operatorId: me.id, kind: 'took' })
         await relayWaitingFiles(conversation.id)
         return
       }
@@ -718,15 +703,8 @@ export function createBot({
         await answer(ctx)
 
         // FR-14, FR-15: the new assignee's messages keep going where they went; "Switch to" is one press.
-        const dm = await takenMessage(
-          db,
-          config,
-          conversation.id,
-          texts.assignedDmIntro(handleOf(ctx.from), conversation.number),
-          { withSwitch: true },
-        )
-        await sendPrivately(target.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup }, conversation.id)
-        await sendWithChats(target.tgUserId, target.id, await keepActiveText(target.id, conversation.number))
+        // FR-32: through the queue, with retries; files that waited follow it in the same FIFO.
+        await outbox?.taken({ conversationId: conversation.id, operatorId: target.id, kind: 'assigned', by: handleOf(ctx.from) })
         await relayWaitingFiles(conversation.id)
         if (assignee) {
           await db

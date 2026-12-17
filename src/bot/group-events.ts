@@ -13,9 +13,6 @@ import type { Live } from '../widget/live.js'
 import { assignConversation, findOperator } from './assignment.js'
 import type { MembershipChecker } from './membership.js'
 import { operatorHandle } from './operators.js'
-import { takenMessage } from './taken-message.js'
-import { chatKeyboard } from './chat-keyboard.js'
-import { myOpenChats, rememberDm } from './operator-messages.js'
 import { texts } from './texts.js'
 
 export function isInChat(member: ChatMember): boolean {
@@ -94,23 +91,10 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
     await assignConversation(db, c.id, successor!.id, texts.handedOverNote(operatorHandle(leaver)))
     await outbox?.card(c.id)
     await live?.assigneeChanged(c.id)
-    const dm = await takenMessage(db, config, c.id, texts.inheritedDmIntro(operatorHandle(leaver), c.number), {
-      withSwitch: true,
-    })
-    await api
-      .sendMessage(successor!.tgUserId, dm.text, { parse_mode: 'HTML', reply_markup: dm.reply_markup })
-      .then((sent) => rememberDm(db, successor!.tgUserId, sent.message_id, c.id))
-      .catch(() => undefined) // they may never have started the bot; the card still shows the owner
+    // A handover does not change where the successor's messages go (FR-15). FR-32: if the
+    // successor never started the bot, the chat goes back to "New" and the group is told.
+    await outbox?.taken({ conversationId: c.id, operatorId: successor!.id, kind: 'inherited', by: operatorHandle(leaver) })
   }
-  // A handover does not change where the successor's messages go (FR-15); show the chat buttons.
-  const mine = await myOpenChats(db, successor!.id)
-  const active = mine.find((c) => c.id === successor!.activeConversationId)
-  const last = open.at(-1)!.number
-  await api
-    .sendMessage(successor!.tgUserId, active ? texts.assignedKeepActive(last, active.number) : texts.assignedPick(last), {
-      reply_markup: await chatKeyboard(db, successor!.id),
-    })
-    .catch(() => undefined)
   await api
     .sendMessage(groupId, texts.leftReassigned(operatorHandle(leaver), open.length, operatorHandle(successor!)))
     .catch(() => undefined)

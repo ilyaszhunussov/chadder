@@ -5,6 +5,7 @@ import { buildApp } from '../src/app.js'
 import { syncCard } from '../src/bot/card-sync.js'
 import { sendNotice } from '../src/bot/chat-keyboard.js'
 import { relayVisitorMessage } from '../src/bot/relay.js'
+import { deliverTaken } from '../src/bot/taken-delivery.js'
 import type { Config } from '../src/config.js'
 import { createDb, runMigrations, type Db } from '../src/db/client.js'
 import type { Outbox } from '../src/queue.js'
@@ -78,7 +79,8 @@ export function inlineOutbox(db: Db, api: () => Api, config: Config): Outbox {
       }
     },
     card: async (id) => void (await syncCard({ db, api: api(), config }, id)),
-    relay: async (_conversationId, messageId) => void (await relayVisitorMessage(db, api(), messageId)),
+    relay: async (_conversationId, messageId) => void (await relayVisitorMessage({ db, api: api(), config }, messageId)),
+    taken: async (job) => void (await deliverTaken({ db, api: api(), config }, { ...job, since: new Date().toISOString() })),
     notify: async (conversationId, chatId, text, chatButtonsOf) =>
       void (await sendNotice(db, api(), { chatId, text, chatButtonsOf, conversationId })),
   }
