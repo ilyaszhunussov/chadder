@@ -35,10 +35,27 @@ const storage = {
       // ignore
     }
   },
+  remove(key: string): void {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      // ignore
+    }
+  },
+}
+
+/** FR-35: the session now belongs to someone else (or nobody); the widget must start over. */
+export class UserChangedError extends Error {
+  constructor() {
+    super('user_changed')
+  }
 }
 
 export class ChadderClient {
   private visitorToken: string | null = null
+  private visitorId: string | null = null
+  /** FR-35: called when a fresh session belongs to another user; index.tsx starts the widget over. */
+  onUserChanged: (() => void) | null = null
   private socket: WebSocket | null = null
   private retryMs = 1000
   private connectedBefore = false
@@ -48,6 +65,21 @@ export class ChadderClient {
     private options: InitOptions,
     private baseUrl: string,
   ) {}
+
+  /**
+   * FR-35: before showing the chat, check that the website's user is still the same one. Only
+   * websites with a login; throws UserChangedError when it is someone else.
+   */
+  async verifyUser(): Promise<void> {
+    if (!this.options.getIdentityToken || !this.visitorId) return
+    await this.start()
+  }
+
+  /** FR-35: forget everything this browser keeps for the widget (logout). */
+  forget(): void {
+    storage.remove(`chadder:${this.options.siteKey}:seen`)
+    storage.remove(`chadder:${this.options.siteKey}:anonymousId`)
+  }
 
   /** FR-27: the last message the visitor saw, kept in this browser. */
   lastSeen(): string | null {
@@ -63,10 +95,21 @@ export class ChadderClient {
    * mode): the id this browser got before, kept in localStorage (FR-3), and the form if given.
    */
   async start(form?: Record<string, string>): Promise<Session> {
-    const identityToken = this.options.getIdentityToken ? await this.options.getIdentityToken() : undefined
+    let identityToken: string | null | undefined
+    try {
+      identityToken = this.options.getIdentityToken ? await this.options.getIdentityToken() : undefined
+    } catch {
+      identityToken = null
+    }
+    // FR-35: a website with a login that now has nobody logged in: drop the previous session.
+    if (this.options.getIdentityToken && !identityToken && this.visitorId) {
+      this.onUserChanged?.()
+      throw new UserChangedError()
+    }
     const idKey = `chadder:${this.options.siteKey}:anonymousId`
     const res = await this.request<{
       visitorToken: string
+      visitorId: string
       anonymousId?: string
       formNeeded: boolean
       locale: string
@@ -78,7 +121,13 @@ export class ChadderClient {
       { siteKey: this.options.siteKey, pageUrl: location.href, identityToken, anonymousId: storage.get(idKey), form },
       false,
     )
+    // FR-35: someone else is logged in now. Nothing of theirs is shown by this instance.
+    if (this.visitorId && res.visitorId !== this.visitorId) {
+      this.onUserChanged?.()
+      throw new UserChangedError()
+    }
     this.visitorToken = res.visitorToken
+    this.visitorId = res.visitorId
     if (res.anonymousId) storage.set(idKey, res.anonymousId)
     return { widget: res.widget, conversation: res.conversation, formNeeded: res.formNeeded, locale: res.locale }
   }

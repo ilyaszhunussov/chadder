@@ -1,6 +1,6 @@
 // The chat widget UI (spec: "Card and bot messages", Figma "Website widget").
 import { useCallback, useEffect, useRef, useState } from 'preact/hooks'
-import { ApiError, type ChadderClient } from './api.js'
+import { ApiError, UserChangedError, type ChadderClient } from './api.js'
 import {
   applyEvent,
   afterSend,
@@ -98,6 +98,16 @@ export function App({ client }: { client: ChadderClient }) {
     }
   }, [client, text, file, busy])
 
+  // FR-35: the website's user may have changed without a page reload; check before showing the chat.
+  const openPanel = useCallback(async () => {
+    try {
+      await client.verifyUser()
+    } catch (e) {
+      if (e instanceof UserChangedError) return // the widget starts over for the new user
+    }
+    setOpen(true)
+  }, [client])
+
   const endChat = useCallback(async () => {
     setConfirmEnd(false)
     await client.end().catch(() => undefined)
@@ -113,7 +123,7 @@ export function App({ client }: { client: ChadderClient }) {
   if (!open) {
     return (
       <div class={`root ${side}`} style={style} lang={locale}>
-        <button class="launcher" aria-label={unread ? `${t.open} · ${t.newMessages}: ${unread}` : t.open} onClick={() => setOpen(true)}>
+        <button class="launcher" aria-label={unread ? `${t.open} · ${t.newMessages}: ${unread}` : t.open} onClick={() => void openPanel()}>
           <ChatIcon />
           {unread > 0 && <span class="badge">{unread > 9 ? '9+' : unread}</span>}
         </button>

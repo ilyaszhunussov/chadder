@@ -127,6 +127,8 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
       )
       return {
         visitorToken,
+        // FR-35: the widget notices when a session belongs to someone else than before.
+        visitorId: visitor.id,
         anonymousId,
         // No token, so no locale: the configured default (FR-26).
         locale: config.widget.defaultLocale,
@@ -154,6 +156,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
     )
     return {
       visitorToken,
+      visitorId,
       locale: verified.claims.locale ?? config.widget.defaultLocale,
       formNeeded: false,
       widget: widgetSettings,

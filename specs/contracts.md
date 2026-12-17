@@ -16,7 +16,7 @@ The `visitorToken` is a JWT that Chadder signs with its own session secret (not 
 
 | Method and path | Input | Result |
 | --- | --- | --- |
-| `POST /api/widget/session` | siteKey, pageUrl (stored without query string and fragment, except `card.pageQueryParams`, FR-34) and identityToken; in anonymous mode instead `anonymousId` (if this browser has one) and `form` (when submitting the form) | visitorToken (24 h), the widget settings, `formNeeded` and the open conversation with its messages, if any; in anonymous mode also `anonymousId` to keep in localStorage |
+| `POST /api/widget/session` | siteKey, pageUrl (stored without query string and fragment, except `card.pageQueryParams`, FR-34) and identityToken (the response also has `visitorId`, so the widget can tell when a session belongs to someone else, FR-35); in anonymous mode instead `anonymousId` (if this browser has one) and `form` (when submitting the form) | visitorToken (24 h), the widget settings, `formNeeded` and the open conversation with its messages, if any; in anonymous mode also `anonymousId` to keep in localStorage |
 | `GET /api/widget/conversation` | visitorToken | Current conversation and its messages (for reconnecting) |
 | `POST /api/widget/messages` | clientMessageId (a UUID the widget generates per message, FR-31), text (up to 4000 characters) and/or attachmentIds (up to 10 own, unused uploads) | `201` with message and conversation. If there is no open conversation, a new one is created. If this visitor already sent a message with this clientMessageId, `200` with that message and the conversation it belongs to, and nothing new is saved or sent to Telegram. Without clientMessageId (an older widget) every send is new |
 | `POST /api/widget/attachments` | One file up to 20 MB as `multipart/form-data` | `201` with `{ attachmentId, filename, mimeType, size }`; send it with `POST /messages` |
@@ -106,7 +106,7 @@ For websites that switch users without a page reload (FR-35):
 | `Chadder.logout()` | Closes the WebSocket, forgets the visitorToken, the messages and the unread count (including what the widget keeps in localStorage), and hides the widget. Call it when the user logs out |
 | `Chadder.init({ … })` again | Starts the widget for the next user. Calling it while a session is open first does what `logout()` does |
 
-The widget also compares every new session with the current one: if a fresh identity token belongs to another user, it drops the previous user's session before showing anything.
+The widget also compares every new session with the current one (by `visitorId`), and asks for a fresh identity token each time the chat is opened: if it belongs to another user, or `getIdentityToken` returns `null`, it drops the previous user's session before showing anything.
 
 ## Telegram → backend
 

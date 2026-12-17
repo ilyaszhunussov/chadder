@@ -90,6 +90,15 @@ Each team member then opens a private chat with the bot and presses **Start** on
 
 Put it only on pages where the user is logged in. Without a valid token the widget stays hidden. For a website without a login, see [Anonymous mode](#anonymous-mode).
 
+**Single-page apps.** If users log out or switch accounts without a page reload, tell the widget, so the next user never sees the previous user's chat:
+
+```js
+Chadder.logout()           // on logout: closes the chat and forgets it in this browser
+Chadder.init({ … })        // after the next login, as above
+```
+
+As a safety net, the widget asks `getIdentityToken` again whenever the chat is opened, and starts over if the token belongs to someone else. Return `null` from `getIdentityToken` when nobody is logged in.
+
 Write in the widget: the card appears in your group within seconds.
 
 ## Identity token
