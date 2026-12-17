@@ -39,6 +39,7 @@ services:
   # Open http://localhost:4000. Needs CHADDER_SITE_KEY in .env (the pk_… from Chadder's log).
   test-site:
     image: node:22-alpine
+    init: true # Ctrl+C stops it
     working_dir: /site
     # --watch: picks up changes after git pull without a restart.
     command: ["node", "--watch", "server.mjs"]

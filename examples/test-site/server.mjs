@@ -136,11 +136,13 @@ export function createTestSite({ chadderUrl, siteKey, secret }) {
       res.end(body)
     }
 
-    if (req.method === 'GET' && req.url === '/') {
+    // Pages are matched by path only: a real website's pages carry query strings too (FR-34).
+    const path = new URL(req.url ?? '/', 'http://localhost').pathname
+    if (req.method === 'GET' && path === '/') {
       return send(200, 'text/html; charset=utf-8', page({ userKey, chadderUrl, siteKey }))
     }
     // A page for anonymous mode (identity.mode: anonymous): no login, no identity token.
-    if (req.method === 'GET' && req.url === '/anonymous') {
+    if (req.method === 'GET' && path === '/anonymous') {
       return send(200, 'text/html; charset=utf-8', anonymousPage({ chadderUrl, siteKey }))
     }
     const login = req.method === 'POST' && /^\/login\/([a-z]+)$/.exec(req.url ?? '')
