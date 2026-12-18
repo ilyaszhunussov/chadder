@@ -29,6 +29,11 @@ export const texts = {
   tookTopic: (n: number) => `You took chat #${n}. Reply right in this topic.`,
   releasedTopic: (n: number) => `You released chat #${n}.`,
   finishedTopic: (n: number) => `Chat #${n} finished.`,
+  // FR-40: a message in a visitor topic that does not reach the visitor
+  notSentTakeFirst: '📝 Not sent: take the chat first.',
+  notSentFinished: (n: number) => `Not sent: chat #${n} is finished. The visitor's next message reopens this topic.`,
+  notSentInDm: (n: number, who?: string) =>
+    who ? `Not sent: chat #${n} is handled in private chat by ${who}.` : `Not sent: chat #${n} is handled in private chat.`,
   tookToast: (n: number) => `You took chat #${n}. Continue in your private chat with me.`,
   tookDmIntro: (n: number) => `You took chat #${n}. Just reply here — the visitor sees your messages in the widget.`,
   assignedDmIntro: (admin: string, n: number) =>

@@ -214,6 +214,21 @@ export class FakeTelegram {
     })
   }
 
+  /** A member writes in a forum topic of the group: text, or media such as { photo } or { document }. */
+  topicMessage(groupId: number, threadId: number, from: TgUser & { is_bot?: boolean }, content: string | Record<string, unknown>) {
+    return this.update({
+      message: {
+        message_id: this.nextMessageId++,
+        date: Math.floor(Date.now() / 1000),
+        chat: { id: groupId, type: 'supergroup', title: 'Acme Support', is_forum: true },
+        from: { is_bot: false, ...from },
+        message_thread_id: threadId,
+        is_topic_message: true,
+        ...(typeof content === 'string' ? { text: content, ...entitiesFor(content) } : content),
+      },
+    })
+  }
+
   privateMessage(from: TgUser, text: string) {
     return this.update({
       message: {

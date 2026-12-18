@@ -97,6 +97,8 @@ export async function saveOperatorMessage(
     tgChatId: number
     tgMessageId: number
     file?: OperatorFile
+    /** FR-15: the message map is for the private chat; messages in a visitor topic skip it (FR-40). */
+    rememberDm?: boolean
   },
 ) {
   return db.transaction(async (tx) => {
@@ -157,6 +159,7 @@ export async function saveOperatorMessage(
         .returning({ filename: attachments.filename })
       filename = saved!.filename
     }
+    if (input.rememberDm === false) return { message: message!, filename }
     await tx
       .insert(dmMessages)
       .values({ tgChatId: input.tgChatId, tgMessageId: input.tgMessageId, conversationId: input.conversationId })

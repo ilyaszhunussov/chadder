@@ -31,6 +31,7 @@ import {
   savePending,
   setActiveChat,
   takePending,
+  type OperatorFile,
   type TargetResult,
 } from './operator-messages.js'
 import { botRemoved, botReturned, isInChat, memberJoined, memberLeft } from './group-events.js'
@@ -40,6 +41,7 @@ import { chatKeyboard, pressedButton, switchedText, type Pressed, type View } fr
 import type { OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
 import { TopicsCheck, type TopicsLogEntry } from './topics-check.js'
+import { commandOf, isServiceMessage, NOTE_PREFIX, topicTarget } from './topic-messages.js'
 
 export const WEBHOOK_PATH = '/api/telegram/webhook'
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'chat_member', 'my_chat_member'] as const
@@ -209,6 +211,87 @@ export function createBot({
       .where(eq(workspaces.tgGroupId, ctx.chat.id))
     // Turning topics on in a basic group is one way this happens (FR-37).
     await topics.check('group_migrated')
+  })
+
+  // --- Visitor topics (FR-40) ---------------------------------------------------------
+
+  // A message in a visitor topic goes to that visitor's open conversation, and reaches them only
+  // when the conversation is in topics mode and taken, the author is the assignee and it does not
+  // start with "//". Everything else stays in the team (internal notes, task 29).
+  handlers.chatType('supergroup').on('message', async (ctx) => {
+    const msg = ctx.message
+    // General, bots and Telegram's own service messages (topic created, renamed, closed) are ignored.
+    if (!msg.is_topic_message || msg.message_thread_id === undefined) return
+    if (msg.from.is_bot || isServiceMessage(msg)) return
+    const ws = await loadWorkspace()
+    if (ws.tgGroupId !== ctx.chat.id) return
+    const threadId = msg.message_thread_id
+    const target = await topicTarget(db, workspaceId, threadId)
+    if (!target) return
+
+    const replyHere = (text: string, reply_markup?: { inline_keyboard: { text: string; callback_data: string }[][] }) =>
+      bot.api.sendMessage(ctx.chat.id, text, {
+        message_thread_id: threadId,
+        reply_parameters: { message_id: msg.message_id, allow_sending_without_reply: true },
+        ...(reply_markup ? { reply_markup } : {}),
+      })
+    // Whoever writes in the group can be picked in the Assign list (FR-39).
+    await registerOperator(db, workspaceId, ctx)
+    const me = (await findOperator(db, workspaceId, ctx.from.id))!
+
+    const command = commandOf(msg, bot.botInfo.username ?? '')
+    if (command !== undefined) {
+      if (command !== 'finish') return
+      if (target.kind === 'finished') return void (await replyHere(texts.chatFinished))
+      const { conversation } = target
+      if (conversation.deliveryMode === 'dm') {
+        return void (await replyHere(texts.notSentInDm(conversation.number, target.assignee ? operatorHandle(target.assignee) : undefined)))
+      }
+      // The same rights as the Finish chat button: the assignee only.
+      if (!(await finishAsOperator(conversation.id, ctx.from))) await replyHere(texts.notYours)
+      return
+    }
+
+    const text = msg.text ?? msg.caption ?? null
+    if (text?.trimStart().startsWith(NOTE_PREFIX)) return
+    if (target.kind === 'finished') return void (await replyHere(texts.notSentFinished(target.number)))
+    const { conversation, assignee } = target
+    if (conversation.deliveryMode === 'dm') {
+      return void (await replyHere(texts.notSentInDm(conversation.number, assignee ? operatorHandle(assignee) : undefined)))
+    }
+    if (conversation.status === 'new') {
+      return void (await replyHere(texts.notSentTakeFirst, {
+        inline_keyboard: [[{ text: '✋ Take chat', callback_data: `take:${conversation.number}` }]],
+      }))
+    }
+    if (assignee?.id !== me.id) return
+
+    const photo = msg.photo?.at(-1) // the largest size
+    const doc = msg.document
+    if (!msg.text && !photo && !doc) return void (await replyHere(texts.unsupportedMedia))
+    let file: OperatorFile | undefined
+    if (photo || doc) {
+      const fetched = await fetchOperatorFile({
+        fileId: photo?.file_id ?? doc!.file_id,
+        kind: photo ? 'photo' : 'document',
+        fileName: photo ? null : (doc!.file_name ?? null),
+        mimeType: photo ? 'image/jpeg' : (doc!.mime_type ?? null),
+        size: photo?.file_size ?? doc?.file_size ?? 0,
+      }, msg.message_id)
+      if (typeof fetched === 'string') return void (await replyHere(fetched))
+      file = fetched
+    }
+    // Checked when saved (FR-40): still open and still this author's, also after a slow download.
+    const saved = await saveOperatorMessage(db, {
+      conversationId: conversation.id,
+      operatorId: me.id,
+      text,
+      tgChatId: ctx.chat.id,
+      tgMessageId: msg.message_id,
+      file,
+      rememberDm: false,
+    })
+    if (saved) await live.messageCreated(conversation.id, saved.message.id)
   })
 
   // --- Membership changes (FR-19, FR-20) -------------------------------------------
@@ -490,6 +573,24 @@ export function createBot({
     return true
   }
 
+  /** FR-16: an operator's photo or file from Telegram, or the text saying why it cannot be sent. */
+  const fetchOperatorFile = async (file: OperatorTgFile, tgMessageId: number): Promise<OperatorFile | string> => {
+    if (file.size > MAX_ATTACHMENT_BYTES) return texts.fileTooLarge
+    let data: Buffer
+    try {
+      const found = await bot.api.getFile(file.fileId)
+      data = await downloadFile(found.file_path!)
+    } catch {
+      return texts.fileFailed
+    }
+    if (data.length > MAX_ATTACHMENT_BYTES) return texts.fileTooLarge
+    return {
+      filename: file.kind === 'photo' ? `photo-${tgMessageId}.jpg` : cleanFilename(file.fileName ?? undefined),
+      mimeType: file.kind === 'photo' ? 'image/jpeg' : cleanMimeType(file.mimeType ?? undefined),
+      data,
+    }
+  }
+
   /** Downloads an operator's file from Telegram, then saves and delivers it like a text. */
   const sendFileAs = async (
     me: Operator,
@@ -499,20 +600,9 @@ export function createBot({
     tgChatId: number,
     tgMessageId: number,
   ) => {
-    if (file.size > MAX_ATTACHMENT_BYTES) {
-      await sendPrivately(tgChatId, texts.fileTooLarge)
-      return false
-    }
-    let data: Buffer
-    try {
-      const found = await bot.api.getFile(file.fileId)
-      data = await downloadFile(found.file_path!)
-    } catch {
-      await sendPrivately(tgChatId, texts.fileFailed)
-      return false
-    }
-    if (data.length > MAX_ATTACHMENT_BYTES) {
-      await sendPrivately(tgChatId, texts.fileTooLarge)
+    const fetched = await fetchOperatorFile(file, tgMessageId)
+    if (typeof fetched === 'string') {
+      await sendPrivately(tgChatId, fetched)
       return false
     }
     // Checked again here: the download may have taken a while (FR-15).
@@ -522,11 +612,7 @@ export function createBot({
       text: caption,
       tgChatId,
       tgMessageId,
-      file: {
-        filename: file.kind === 'photo' ? `photo-${tgMessageId}.jpg` : cleanFilename(file.fileName ?? undefined),
-        mimeType: file.kind === 'photo' ? 'image/jpeg' : cleanMimeType(file.mimeType ?? undefined),
-        data,
-      },
+      file: fetched,
     })
     if (!saved) {
       await sendPrivately(tgChatId, await whyNotSent(chat.number, me))
