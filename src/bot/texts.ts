@@ -94,6 +94,9 @@ export const texts = {
     open === 0
       ? "I'm back! There are no open chats. Full history: /history in our private chat."
       : `I'm back! ${open} ${open === 1 ? 'chat is' : 'chats are'} still open — reposting ${open === 1 ? 'its card' : 'their cards'} below. Full history: /history in our private chat.`,
+  // Topics mode (FR-37), posted in General
+  topicsUnavailable:
+    '⚠️ Topics mode needs topics turned on in this group and the "Manage topics" admin right for me. Until then, new chats are handled in private chat.',
   addedNotSetUp: 'Hi! To connect me to this group, send /setup <code> with SETUP_CODE from your .env.',
   unsupportedMedia: 'I can pass on text, photos and files. Please send it as one of those.',
   fileTooLarge: 'Files can be up to 20 MB. Please send a smaller file.',

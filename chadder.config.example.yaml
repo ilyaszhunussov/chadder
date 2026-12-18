@@ -26,3 +26,7 @@ widget:
 
 storage:
   files: postgres          # postgres | s3
+
+telegram:
+  mode: dm                 # dm | topics: private chat with the bot, or a topic per visitor in the group
+                           # topics needs topics turned on in the group and the "Manage topics" right for the bot

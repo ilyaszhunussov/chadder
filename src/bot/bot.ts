@@ -39,6 +39,7 @@ import { isWatching, notifyWatchers, unwatch, watch, watcherChats } from './watc
 import { chatKeyboard, pressedButton, switchedText, type Pressed, type View } from './chat-keyboard.js'
 import type { OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
+import { TopicsCheck, type TopicsLogEntry } from './topics-check.js'
 
 export const WEBHOOK_PATH = '/api/telegram/webhook'
 export const ALLOWED_UPDATES = ['message', 'callback_query', 'chat_member', 'my_chat_member'] as const
@@ -57,6 +58,10 @@ export interface CreateBotOptions {
   downloadFile?: (filePath: string) => Promise<Buffer>
   /** Skips the getMe call; used by tests. */
   botInfo?: NonNullable<NonNullable<ConstructorParameters<typeof Bot>[1]>['botInfo']>
+  /** The clock of the topics check (FR-37); replaced in tests. */
+  now?: () => number
+  /** Where the topics check logs; stdout by default, replaced in tests. */
+  logTopics?: (entry: TopicsLogEntry) => void
 }
 
 /** A photo or file an operator sent, as Telegram describes it. */
@@ -71,6 +76,8 @@ interface OperatorTgFile {
 export interface ChadderBot {
   bot: Bot
   membership: MembershipChecker
+  /** FR-37: whether new conversations can start in topics mode. */
+  topics: TopicsCheck
 }
 
 /** The secret Telegram sends back in X-Telegram-Bot-Api-Secret-Token. Derived, not configured. */
@@ -88,9 +95,20 @@ export function createBot({
   live = noLive,
   downloadFile = (filePath) => telegramDownload(token, filePath),
   botInfo,
+  now,
+  logTopics,
 }: CreateBotOptions): ChadderBot {
   const bot = new Bot(token, botInfo ? { botInfo } : {})
   const membership = new MembershipChecker(bot.api)
+  const topics = new TopicsCheck({
+    api: bot.api,
+    db,
+    config,
+    workspaceId,
+    botId: () => bot.botInfo.id,
+    now,
+    log: logTopics,
+  })
 
 
   // Errors in handlers: log the error type and update id only, never message content. The
@@ -170,13 +188,17 @@ export function createBot({
     if (ws.tgGroupId !== null && ws.tgGroupId !== ctx.chat.id) {
       return void (await ctx.reply(texts.setupOtherGroup))
     }
-    if (ws.tgGroupId === ctx.chat.id) return void (await ctx.reply(texts.setupAlreadyHere))
-
-    await db
-      .update(workspaces)
-      .set({ tgGroupId: ctx.chat.id, botInGroup: true })
-      .where(eq(workspaces.id, workspaceId))
-    await ctx.reply(texts.setupDone(ws.publicKey))
+    if (ws.tgGroupId === ctx.chat.id) {
+      await ctx.reply(texts.setupAlreadyHere)
+    } else {
+      await db
+        .update(workspaces)
+        .set({ tgGroupId: ctx.chat.id, botInGroup: true })
+        .where(eq(workspaces.id, workspaceId))
+      await ctx.reply(texts.setupDone(ws.publicKey))
+    }
+    // FR-37: in topics mode, say right away if the group is not ready for it.
+    await topics.check('setup')
   })
 
   // A group becomes a supergroup (for example when a bot is made admin) and gets a new id.
@@ -185,6 +207,8 @@ export function createBot({
       .update(workspaces)
       .set({ tgGroupId: ctx.message.migrate_to_chat_id })
       .where(eq(workspaces.tgGroupId, ctx.chat.id))
+    // Turning topics on in a basic group is one way this happens (FR-37).
+    await topics.check('group_migrated')
   })
 
   // --- Membership changes (FR-19, FR-20) -------------------------------------------
@@ -213,6 +237,9 @@ export function createBot({
     if (ws.tgGroupId === update.chat.id) {
       if (wasIn && !isIn) await botRemoved(groupDeps())
       if (!wasIn && isIn) await botReturned(groupDeps(), update.chat.id)
+      // FR-37: the bot's rights may have changed (made admin, "Manage topics" given or taken away).
+      if (isIn) await topics.check('bot_rights')
+      else topics.botLeft()
     } else if (ws.tgGroupId === null && !wasIn && isIn) {
       await bot.api.sendMessage(update.chat.id, texts.addedNotSetUp).catch(() => undefined)
     }
@@ -792,7 +819,7 @@ export function createBot({
     }
   })
 
-  return { bot, membership }
+  return { bot, membership, topics }
 }
 
 /** Operators are the team members who started the bot (FR-14 uses this list). */

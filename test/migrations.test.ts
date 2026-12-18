@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest'
 import { sql } from 'drizzle-orm'
 import { createDb, runMigrations } from '../src/db/client.js'
-import { conversations, operators, visitors, watchers, workspaces } from '../src/db/schema.js'
+import { conversations, messages, operators, visitors, watchers, workspaces } from '../src/db/schema.js'
 
 describe('migrations and data model', () => {
   const { db, pool } = createDb(inject('databaseUrl'))
@@ -65,6 +65,15 @@ describe('migrations and data model', () => {
     it('a new conversation starts with status "new"', async () => {
       const [c] = await db.select().from(conversations).where(sql`id = ${conversationId}`)
       expect(c!.status).toBe('new')
+    })
+
+    it('conversations, visitors and messages from before release 0.3 stay in private-chat mode and public (FR-36, FR-41)', async () => {
+      const [c] = await db.select().from(conversations).where(sql`id = ${conversationId}`)
+      expect(c!.deliveryMode).toBe('dm')
+      const [v] = await db.select().from(visitors).where(sql`id = ${visitorId}`)
+      expect(v!.tgTopicId).toBeNull()
+      const [m] = await db.insert(messages).values({ conversationId, authorType: 'visitor', text: 'Hi' }).returning()
+      expect(m!.visibility).toBe('public')
     })
 
     it('one visitor per external id within a workspace (SC-7)', async () => {

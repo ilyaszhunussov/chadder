@@ -2,6 +2,7 @@
 // a finished conversation is never reopened (FR-18).
 import { and, asc, desc, eq, ne, sql } from 'drizzle-orm'
 import { attachmentsOf, linkVisitorUploads, type AttachmentView } from '../attachments.js'
+import type { DeliveryMode } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
 
@@ -113,6 +114,8 @@ export async function addVisitorMessage(
     pageUrl?: string
     /** FR-31: the widget's id for this message; a second send with it returns the first. */
     clientMessageId?: string
+    /** FR-36: asked only when a new conversation starts; it keeps that mode until finished (FR-42). */
+    deliveryMode?: () => DeliveryMode
     /** FR-21: runs inside the transaction, to save the delivery job together with the message. */
     inTransaction?: (tx: Tx, saved: { conversation: Conversation; messageId: string }) => Promise<void>
   },
@@ -153,6 +156,7 @@ export async function addVisitorMessage(
           number: counter!.number,
           previousConversationId: previous?.id ?? null,
           pageUrl: input.pageUrl ?? null,
+          deliveryMode: input.deliveryMode?.() ?? 'dm',
         })
         .returning()
       created = true

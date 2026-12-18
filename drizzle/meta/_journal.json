@@ -50,6 +50,13 @@
       "when": 1797498112772,
       "tag": "0006_client_message_id",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797583338045,
+      "tag": "0007_topics_mode",
+      "breakpoints": true
     }
   ]
 }

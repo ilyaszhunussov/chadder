@@ -156,4 +156,25 @@ describe('config loading', () => {
       expect(err.issues.some((i) => i.startsWith('PUBLIC_URL'))).toBe(true)
     }
   })
+  describe('telegram.mode (FR-36)', () => {
+    it('defaults to private-chat mode, also for configs from before release 0.3 without a telegram block', () => {
+      expect(loadConfig({ path: writeConfig(minimal), env: baseEnv }).telegram).toEqual({ mode: 'dm' })
+      expect(loadConfig({ path: writeConfig(minimal + 'telegram: {}\n'), env: baseEnv }).telegram.mode).toBe('dm')
+    })
+
+    it('accepts topics mode', () => {
+      const config = loadConfig({ path: writeConfig(minimal + 'telegram:\n  mode: topics\n'), env: baseEnv })
+      expect(config.telegram.mode).toBe('topics')
+    })
+
+    it('refuses an unknown mode, naming the setting', () => {
+      const err = errorOf(() => loadConfig({ path: writeConfig(minimal + 'telegram:\n  mode: anyone\n'), env: baseEnv }))
+      expect(err.issues.some((i) => i.startsWith('telegram.mode:'))).toBe(true)
+    })
+
+    it('is set in the example and dev configs', () => {
+      expect(loadConfig({ path: 'chadder.config.example.yaml', env: baseEnv }).telegram.mode).toBe('dm')
+      expect(loadConfig({ path: 'chadder.config.dev.yaml', env: baseEnv }).telegram.mode).toBe('dm')
+    })
+  })
 })

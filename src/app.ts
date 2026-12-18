@@ -4,7 +4,7 @@ import { sql } from 'drizzle-orm'
 import type { Bot } from 'grammy'
 import { TelegramInbox } from './bot/inbox.js'
 import { telegramWebhook } from './bot/webhook.js'
-import type { Config } from './config.js'
+import type { Config, DeliveryMode } from './config.js'
 import type { Outbox } from './queue.js'
 import type { Db } from './db/client.js'
 import { readFile } from 'node:fs/promises'
@@ -26,6 +26,8 @@ export interface AppOptions {
   outbox?: Outbox
   /** Live updates to open widgets; one is created when not given. */
   live?: LiveHub
+  /** FR-36, FR-37: the mode a new conversation starts in; private chat when not given (no bot). */
+  deliveryMode?: () => DeliveryMode
   /** Rate limits for visitors; tests pass their own. */
   limits?: { messages: RateLimit; uploads: RateLimit }
   /** Path of the built widget bundle served at /widget.js. */
@@ -53,6 +55,7 @@ export async function buildApp({
   telegram,
   outbox,
   live = new LiveHub(db),
+  deliveryMode,
   limits,
   widgetScript = fileURLToPath(new URL('../widget/dist/chadder.js', import.meta.url)),
   logger = false,
@@ -85,7 +88,7 @@ export async function buildApp({
     }
   })
 
-  await app.register(widgetRoutes, { db, config, workspace, outbox, live, limits })
+  await app.register(widgetRoutes, { db, config, workspace, outbox, live, limits, deliveryMode })
 
   // The widget script for the website's <script> tag (FR-1). Loaded once, then cached.
   let script: Buffer | undefined

@@ -22,3 +22,6 @@ widget:
 
 storage:
   files: postgres
+
+telegram:
+  mode: dm                 # dm | topics; for topics, turn topics on in the test group and give the bot "Manage topics"

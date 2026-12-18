@@ -13,7 +13,7 @@ import {
   saveAttachment,
   visitorFile,
 } from '../attachments.js'
-import type { Config } from '../config.js'
+import type { Config, DeliveryMode } from '../config.js'
 import { finishConversation } from '../finish.js'
 import { notifyWatchers, watcherChats } from '../bot/watchers.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
@@ -46,6 +46,8 @@ export interface WidgetRoutesOptions {
   /** Live updates to open widgets. */
   live: LiveHub
   limits?: { messages: RateLimit; uploads: RateLimit }
+  /** FR-36, FR-37: the mode a new conversation starts in; private chat when not given. */
+  deliveryMode?: () => DeliveryMode
 }
 
 function sendError(reply: FastifyReply, status: number, code: string, message: string) {
@@ -69,7 +71,7 @@ const messageBody = z
   })
   .refine((b) => Boolean(b.text) || (b.attachmentIds?.length ?? 0) > 0, 'text or attachments required')
 
-export async function widgetRoutes(app: FastifyInstance, { db, config, workspace, outbox, live, limits: givenLimits }: WidgetRoutesOptions) {
+export async function widgetRoutes(app: FastifyInstance, { db, config, workspace, outbox, live, limits: givenLimits, deliveryMode }: WidgetRoutesOptions) {
   await app.register(multipart, { limits: { fileSize: MAX_ATTACHMENT_BYTES, files: 1, fields: 0 } })
   await app.register(websocket)
   const limits = givenLimits ?? {
@@ -196,6 +198,7 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
         attachmentIds: body.data.attachmentIds,
         pageUrl: session.pageUrl,
         clientMessageId: body.data.clientMessageId,
+        deliveryMode,
         // FR-21: the job that brings the message to Telegram is saved with it, in one transaction.
         // New conversation: the card appears and its counter follows (FR-9, FR-12).
         // Taken conversation: the message goes to the operator's private chat (FR-15).

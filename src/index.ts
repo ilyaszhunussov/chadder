@@ -27,6 +27,7 @@ const { workspace, created } = await ensureWorkspace(db)
 const live = new LiveHub(db)
 
 let telegram: { bot: ReturnType<typeof createBot>['bot']; webhookSecret: string; inbox: TelegramInbox } | undefined
+let topics: ReturnType<typeof createBot>['topics'] | undefined
 let stopInbox: (() => void) | undefined
 let outbox: Outbox | undefined
 let stopQueue: (() => Promise<void>) | undefined
@@ -35,7 +36,7 @@ if (config.env.telegramBotToken) {
   outbox = createOutbox(boss)
   stopQueue = () => boss.stop({ graceful: true })
 
-  const { bot } = createBot({
+  const chadderBot = createBot({
     token: config.env.telegramBotToken,
     setupCode: config.env.setupCode!,
     db,
@@ -44,6 +45,8 @@ if (config.env.telegramBotToken) {
     outbox,
     live,
   })
+  const { bot } = chadderBot
+  topics = chadderBot.topics
   await bot.init()
   // The bot's menu button in private chats (FR-22: History is reachable from the menu).
   await bot.api
@@ -61,9 +64,20 @@ if (config.env.telegramBotToken) {
   stopInbox = inbox.start()
   telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret), inbox }
   await startWorkers(boss, { db, api: bot.api, config, live })
+  // FR-37: in topics mode, check the group now; until it is ready new chats use private chat.
+  await topics.check('startup')
 }
 
-const app = await buildApp({ db, config, workspace, telegram, outbox, live, logger: true })
+const app = await buildApp({
+  db,
+  config,
+  workspace,
+  telegram,
+  outbox,
+  live,
+  deliveryMode: topics && (() => topics!.modeForNewConversation()),
+  logger: true,
+})
 // The siteKey is public (it goes into the website's HTML), so logging it is safe.
 app.log.info({ siteKey: workspace.publicKey, created }, 'workspace ready')
 

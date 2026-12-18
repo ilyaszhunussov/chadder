@@ -29,6 +29,10 @@ const tgId = (name: string) => bigint(name, { mode: 'number' })
 export const conversationStatus = pgEnum('conversation_status', ['new', 'taken', 'finished'])
 export const finishedBy = pgEnum('finished_by', ['operator', 'visitor'])
 export const authorType = pgEnum('author_type', ['visitor', 'operator', 'system'])
+// FR-36: where a conversation is handled, fixed when it starts.
+export const deliveryMode = pgEnum('delivery_mode', ['dm', 'topics'])
+// FR-41: an internal note is never shown to the visitor.
+export const messageVisibility = pgEnum('message_visibility', ['public', 'internal'])
 
 export const workspaces = pgTable('workspaces', {
   id: id(),
@@ -55,6 +59,8 @@ export const visitors = pgTable(
     externalId: text('external_id').notNull(),
     attributes: jsonb('attributes').$type<Record<string, unknown>>().notNull().default({}),
     attributesUpdatedAt: timestamp('attributes_updated_at', { withTimezone: true }),
+    // FR-38: the visitor's topic in the team group (its message_thread_id), created in topics mode.
+    tgTopicId: tgId('tg_topic_id'),
     createdAt: createdAt(),
   },
   (t) => [unique('visitors_workspace_external_id_unique').on(t.workspaceId, t.externalId)],
@@ -104,6 +110,8 @@ export const conversations = pgTable(
     // "Handed over from @anna (left the group)". Empty when they took it themselves.
     assignmentNote: text('assignment_note'),
     pageUrl: text('page_url'),
+    // FR-36, FR-42: the mode the conversation started in; kept until it is finished.
+    deliveryMode: deliveryMode('delivery_mode').notNull().default('dm'),
     createdAt: createdAt(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
   },
@@ -128,6 +136,8 @@ export const messages = pgTable(
     authorType: authorType('author_type').notNull(),
     // Operator id for operator messages and for the closing message of a chat an operator finished; otherwise null.
     authorId: uuid('author_id').references(() => operators.id, { onDelete: 'set null' }),
+    // FR-41: internal notes are never returned by the widget API or sent over the WebSocket.
+    visibility: messageVisibility('visibility').notNull().default('public'),
     text: text('text'),
     // FR-31: the id the widget gave a visitor message, so a resend is recognised.
     clientMessageId: uuid('client_message_id'),

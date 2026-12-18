@@ -26,6 +26,7 @@ export function testConfig(overrides: Partial<Config['identity']> = {}): Config 
       allowedOrigins: [SITE_ORIGIN],
     },
     storage: { files: 'postgres' },
+    telegram: { mode: 'dm' },
     env: {
       databaseUrl: inject('databaseUrl'),
       port: 3000,

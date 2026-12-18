@@ -7,6 +7,10 @@ import { z } from 'zod'
 export const LOCALES = ['en', 'de', 'fr', 'it'] as const
 export type Locale = (typeof LOCALES)[number]
 
+/** FR-36: `dm` is the private chat with the bot, `topics` a topic per visitor in the team group. */
+export const DELIVERY_MODES = ['dm', 'topics'] as const
+export type DeliveryMode = (typeof DELIVERY_MODES)[number]
+
 const MIN_SECRET_LENGTH = 32
 
 const origin = z
@@ -47,6 +51,8 @@ const fileSchema = z.object({
     allowedOrigins: z.array(origin).min(1, 'list at least one website origin'),
   }),
   storage: z.object({ files: z.enum(['postgres', 's3']).default('postgres') }).default({ files: 'postgres' }),
+  // FR-36: where operators talk to visitors. Configs from before release 0.3 have no telegram block.
+  telegram: z.object({ mode: z.enum(DELIVERY_MODES).default('dm') }).default({ mode: 'dm' }),
 })
 
 const optional = z.string().min(1).optional()

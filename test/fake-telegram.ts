@@ -38,6 +38,10 @@ export class FakeTelegram {
   }
   /** Users who blocked the bot: sending to them fails with 403, as in Telegram (FR-32). */
   blocked = new Set<number>()
+  /** getChat: whether topics are turned on in the group (FR-37). */
+  forum = false
+  /** getChatMember for the bot itself (FR-37): its status and the "Manage topics" right. */
+  botMember: { status: 'administrator' | 'member' | 'left'; can_manage_topics?: boolean } = { status: 'member' }
   /** Make the next N calls of a method fail like a Telegram outage (HTTP 500). */
   failures = new Map<string, number>()
   private nextMessageId = 1000
@@ -62,7 +66,15 @@ export class FakeTelegram {
       return { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }
     }
     switch (method) {
+      case 'getChat':
+        return {
+          ok: true,
+          result: { id: p.chat_id, type: 'supergroup', title: 'Acme Support', ...(this.forum ? { is_forum: true } : {}) },
+        }
       case 'getChatMember': {
+        if (p.user_id === BOT_INFO.id) {
+          return { ok: true, result: { ...this.botMember, user: { id: BOT_INFO.id, is_bot: true, first_name: 'Chadder Test' } } }
+        }
         const status = this.members.get(p.user_id as number) ?? 'unknown'
         if (status === 'unknown') {
           return { ok: false, error_code: 400, description: 'Bad Request: user not found' }
