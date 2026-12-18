@@ -26,6 +26,8 @@ export interface CardData {
   assignmentNote?: string | null
   /** FR-18: the visitor's previous conversation. */
   previousNumber?: number | null
+  /** FR-39: the card is in the visitor's topic, where every message is posted anyway. */
+  inTopic?: boolean
 }
 
 export interface RenderedCard {
@@ -71,14 +73,14 @@ function header(card: CardData): string {
 export function renderCard(card: CardData): RenderedCard {
   const lines: string[] = [`<b>${header(card)}</b>`]
   // The counter follows new messages only while nobody has the conversation (FR-12).
-  if (card.status === 'new' && card.messageCount > 1) lines.push(`💬 ${card.messageCount} messages`)
+  if (card.status === 'new' && card.messageCount > 1 && !card.inTopic) lines.push(`💬 ${card.messageCount} messages`)
   if (card.status === 'taken' && card.assignmentNote) lines.push(`↪️ ${escapeHtml(card.assignmentNote)}`)
   if (card.previousNumber != null) lines.push(`↩️ Previous chat: #${card.previousNumber}`)
   lines.push('')
   for (const field of card.fields) lines.push(`${escapeHtml(field.label)}: ${escapeHtml(field.value)}`)
   if (card.pageUrl) lines.push(`🌐 Page: ${escapeHtml(pagePath(card.pageUrl))}`)
   const latest = card.latestMessages ?? []
-  if (card.status === 'new' && latest.length > 1) {
+  if (card.status === 'new' && latest.length > 1 && !card.inTopic) {
     // FR-12: everything the visitor wrote so far, the latest last.
     lines.push('')
     const earlier = card.messageCount - latest.length
@@ -90,6 +92,28 @@ export function renderCard(card: CardData): RenderedCard {
 
   // A finished card has no buttons (spec: "Card and bot messages").
   if (card.status === 'finished') return { text: lines.join('\n'), reply_markup: { inline_keyboard: [] } }
+
+  const n = card.number
+  if (card.inTopic) {
+    // FR-39: the whole team sees the topic, so no View chat and no Check chat; the assignee
+    // finishes and releases right on the card.
+    const assign = { text: '👥 Assign', callback_data: `assign:${n}` }
+    return {
+      text: lines.join('\n'),
+      reply_markup: {
+        inline_keyboard:
+          card.status === 'taken'
+            ? [
+                [
+                  { text: '🏁 Finish chat', callback_data: `finish:${n}` },
+                  { text: '↩️ Release', callback_data: `release:${n}` },
+                ],
+                [assign],
+              ]
+            : [[{ text: '✋ Take chat', callback_data: `take:${n}` }, assign]],
+      },
+    }
+  }
 
   return {
     text: lines.join('\n'),

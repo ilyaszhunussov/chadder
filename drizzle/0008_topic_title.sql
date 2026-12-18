@@ -1,0 +1,1 @@
+ALTER TABLE "visitors" ADD COLUMN "tg_topic_title" text;

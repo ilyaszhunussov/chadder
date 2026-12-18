@@ -9,6 +9,7 @@ import { deliverTaken, type DeliveryDeps } from './taken-delivery.js'
 const FAST = { pollingIntervalSeconds: 0.5, batchSize: 1 }
 
 export async function startWorkers(boss: PgBoss, deps: CardSyncDeps & DeliveryDeps): Promise<void> {
+  // deps.topicsCheck (FR-37) is told about refused topic calls in both workers.
   // A thrown error marks the job failed and pg-boss retries it with backoff.
   await boss.work<CardSyncJob>(CARD_SYNC, FAST, async ([job]) => syncCard(deps, job!.data.conversationId))
   await boss.work<DmRelayJob>(DM_RELAY, FAST, async ([job]) => {

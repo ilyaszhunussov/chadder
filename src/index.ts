@@ -3,6 +3,7 @@ import { ALLOWED_UPDATES, createBot, WEBHOOK_PATH, webhookSecret } from './bot/b
 import { ConfigError, loadConfig, type Config } from './config.js'
 import { createDb, runMigrations } from './db/client.js'
 import { TelegramInbox } from './bot/inbox.js'
+import { groupSendLimit } from './bot/group-limit.js'
 import { startWorkers } from './bot/workers.js'
 import { outbox as createOutbox, startQueue, type Outbox } from './queue.js'
 import { LiveHub } from './widget/live.js'
@@ -47,6 +48,8 @@ if (config.env.telegramBotToken) {
   })
   const { bot } = chadderBot
   topics = chadderBot.topics
+  // About 20 messages a minute per group, and retry_after on 429 (FR-39, contracts: "Topics mode").
+  bot.api.config.use(groupSendLimit())
   await bot.init()
   // The bot's menu button in private chats (FR-22: History is reachable from the menu).
   await bot.api
@@ -63,7 +66,7 @@ if (config.env.telegramBotToken) {
   const inbox = new TelegramInbox({ db, botId: bot.botInfo.id, handle: (update) => bot.handleUpdate(update), api: () => bot.api })
   stopInbox = inbox.start()
   telegram = { bot, webhookSecret: webhookSecret(config.env.telegramBotToken, workspace.sessionSecret), inbox }
-  await startWorkers(boss, { db, api: bot.api, config, live })
+  await startWorkers(boss, { db, api: bot.api, config, live, topicsCheck: () => topics })
   // FR-37: in topics mode, check the group now; until it is ready new chats use private chat.
   await topics.check('startup')
 }

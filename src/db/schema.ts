@@ -61,6 +61,8 @@ export const visitors = pgTable(
     attributesUpdatedAt: timestamp('attributes_updated_at', { withTimezone: true }),
     // FR-38: the visitor's topic in the team group (its message_thread_id), created in topics mode.
     tgTopicId: tgId('tg_topic_id'),
+    // The topic's current title, so the bot renames it only when the card lines change (FR-38).
+    tgTopicTitle: text('tg_topic_title'),
     createdAt: createdAt(),
   },
   (t) => [unique('visitors_workspace_external_id_unique').on(t.workspaceId, t.externalId)],

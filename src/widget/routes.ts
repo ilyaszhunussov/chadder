@@ -202,10 +202,12 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
         // FR-21: the job that brings the message to Telegram is saved with it, in one transaction.
         // New conversation: the card appears and its counter follows (FR-9, FR-12).
         // Taken conversation: the message goes to the operator's private chat (FR-15).
+        // Topics mode: every message is posted in the visitor's topic, the card first (FR-39).
         inTransaction: outbox
           ? async (tx, { conversation, messageId }) => {
               jobs = outbox.inTransaction(tx)
-              if (conversation.status === 'new') await jobs.card(conversation.id)
+              if (conversation.deliveryMode === 'topics') await jobs.relay(conversation.id, messageId)
+              else if (conversation.status === 'new') await jobs.card(conversation.id)
               else await jobs.relay(conversation.id, messageId)
             }
           : undefined,

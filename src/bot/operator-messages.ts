@@ -23,7 +23,10 @@ export async function myOpenChats(db: Db, operatorId: string): Promise<OpenChat[
     .select({ id: conversations.id, number: conversations.number, attributes: visitors.attributes })
     .from(conversations)
     .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
-    .where(and(eq(conversations.assigneeId, operatorId), eq(conversations.status, 'taken')))
+    // FR-36: conversations in topics mode are answered in their topic, never from the private chat.
+    .where(
+      and(eq(conversations.assigneeId, operatorId), eq(conversations.status, 'taken'), eq(conversations.deliveryMode, 'dm')),
+    )
     .orderBy(asc(conversations.number))
   return rows.map((r) => ({ id: r.id, number: r.number, visitorName: visitorFirstName(r.attributes) }))
 }

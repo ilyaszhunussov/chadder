@@ -25,6 +25,10 @@ export const texts = {
   alreadyTaken: (handle: string) => `Already taken by ${handle}`,
   alreadyYours: 'This chat is already yours. Check your private chat with me.',
   startBotFirst: 'Open a private chat with me and press Start first, then try again.',
+  // Topics mode (FR-39): the conversation stays in the visitor topic
+  tookTopic: (n: number) => `You took chat #${n}. Reply right in this topic.`,
+  releasedTopic: (n: number) => `You released chat #${n}.`,
+  finishedTopic: (n: number) => `Chat #${n} finished.`,
   tookToast: (n: number) => `You took chat #${n}. Continue in your private chat with me.`,
   tookDmIntro: (n: number) => `You took chat #${n}. Just reply here — the visitor sees your messages in the widget.`,
   assignedDmIntro: (admin: string, n: number) =>

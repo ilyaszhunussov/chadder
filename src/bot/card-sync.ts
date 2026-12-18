@@ -9,6 +9,7 @@ import { conversations, messages, operators, visitors, workspaces } from '../db/
 import { cardFieldsFor, resolveCardFields } from '../identity/card-fields.js'
 import { CARD_MESSAGES, renderCard } from './card.js'
 import { operatorHandle } from './operators.js'
+import { closeTopic, inVisitorTopic, type TopicDeps } from './topics.js'
 
 const previous = alias(conversations, 'previous')
 
@@ -18,9 +19,36 @@ export interface CardSyncDeps {
   db: Db
   api: Api
   config: Config
+  /** FR-37: told when Telegram refuses a topic call. */
+  topicsCheck?: TopicDeps['topicsCheck']
 }
 
-export async function syncCard({ db, api, config }: CardSyncDeps, conversationId: string): Promise<SyncResult> {
+export async function syncCard(deps: CardSyncDeps, conversationId: string): Promise<SyncResult> {
+  const [found] = await deps.db
+    .select({ mode: conversations.deliveryMode })
+    .from(conversations)
+    .where(eq(conversations.id, conversationId))
+  if (!found) return 'skipped'
+  if (found.mode === 'dm') return postOrEditCard(deps, conversationId)
+
+  // FR-39: in topics mode the card lives in the visitor's topic, which closes when the chat ends.
+  return inVisitorTopic(deps, conversationId, async (place) => {
+    const result = await postOrEditCard(deps, conversationId, place.threadId)
+    if (place.conversation.status === 'finished') await closeTopic(deps, place)
+    return result
+  })
+}
+
+/**
+ * Posts the card, or edits it to match the database. With a thread id the card is in that
+ * visitor topic (FR-39); a deleted topic surfaces as a "message thread not found" error.
+ */
+export async function postOrEditCard(
+  { db, api, config }: CardSyncDeps,
+  conversationId: string,
+  threadId?: number,
+): Promise<SyncResult> {
+  const inTopic = threadId !== undefined
   const [row] = await db
     .select({
       conversation: conversations,
@@ -54,7 +82,7 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
     { total: number },
   ]
   const latest =
-    conversation.status === 'new'
+    conversation.status === 'new' && !inTopic
       ? (
           await db
             .select({ text: messages.text })
@@ -83,12 +111,20 @@ export async function syncCard({ db, api, config }: CardSyncDeps, conversationId
       : null,
     previousNumber,
     assignmentNote: conversation.assignmentNote,
+    inTopic,
   })
-  const options = { parse_mode: 'HTML' as const, reply_markup: card.reply_markup }
+  const options = {
+    parse_mode: 'HTML' as const,
+    reply_markup: card.reply_markup,
+    ...(inTopic ? { message_thread_id: threadId } : {}),
+  }
 
   if (conversation.tgCardMessageId !== null) {
     try {
-      await api.editMessageText(groupId, conversation.tgCardMessageId, card.text, options)
+      await api.editMessageText(groupId, conversation.tgCardMessageId, card.text, {
+        parse_mode: options.parse_mode,
+        reply_markup: options.reply_markup,
+      })
       return 'edited'
     } catch (e) {
       if (e instanceof GrammyError && /message is not modified/i.test(e.description)) return 'unchanged'

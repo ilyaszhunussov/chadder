@@ -37,6 +37,8 @@ export interface DeliveryDeps {
   api: Api
   config: Config
   live?: LiveHub
+  /** FR-37: told when Telegram refuses a topic call. */
+  topicsCheck?: () => { refused(): Promise<unknown> } | undefined
 }
 
 /** Telegram says this chat will never accept messages from the bot (blocked, deleted, never started). */

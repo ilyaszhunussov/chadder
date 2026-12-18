@@ -41,7 +41,9 @@ export async function takeConversation(db: Db, conversationId: string, operatorI
     .set({ status: 'taken', assigneeId: operatorId, assignmentNote: null })
     .where(and(eq(conversations.id, conversationId), eq(conversations.status, 'new')))
     .returning()
-  if (taken) await setActive(db, operatorId, conversationId)
+  // FR-15 applies to private-chat mode only: a topics conversation is answered in its topic.
+  if (taken?.deliveryMode === 'dm') await setActive(db, operatorId, conversationId)
+  else if (taken) await stopWatching(db, operatorId, conversationId)
   return taken
 }
 

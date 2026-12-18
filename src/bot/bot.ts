@@ -633,6 +633,28 @@ export function createBot({
     await switchTo(tgChatId, me.id, chat)
   }
 
+  /**
+   * FR-39: Take chat on a card in a visitor topic. Whoever presses it becomes an operator, with no
+   * need to start the bot, and taking only edits the card: the conversation stays in the topic.
+   */
+  const takeInTopic = async (
+    ctx: Context & { from: { id: number } },
+    conversation: { id: string; number: number },
+    assignee: Operator | null,
+  ) => {
+    await registerOperator(db, workspaceId, ctx)
+    const me = (await findOperator(db, workspaceId, ctx.from.id))!
+    if (assignee?.id === me.id) return void (await answer(ctx, { text: texts.tookTopic(conversation.number) }))
+    if (assignee) return void (await alert(ctx, texts.alreadyTaken(operatorHandle(assignee))))
+    if (!(await takeConversation(db, conversation.id, me.id))) {
+      const now = await findConversation(db, workspaceId, conversation.number)
+      return void (await alert(ctx, now?.assignee ? texts.alreadyTaken(operatorHandle(now.assignee)) : texts.chatFinished))
+    }
+    await refreshCard(conversation.id)
+    await live.assigneeChanged(conversation.id)
+    await answer(ctx, { text: texts.tookTopic(conversation.number) })
+  }
+
   handlers.on('callback_query:data', async (ctx) => {
     const ws = await loadWorkspace()
     if (ws.tgGroupId === null || !(await membership.isMember(ws.tgGroupId, ctx.from.id))) {
@@ -667,6 +689,7 @@ export function createBot({
     switch (action) {
       case 'take': {
         if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
+        if (conversation.deliveryMode === 'topics') return void (await takeInTopic(ctx, conversation, assignee))
         const me = await findOperator(db, workspaceId, ctx.from.id)
         if (!me) return void (await askToStart(ctx))
         if (assignee?.id === me.id) return void (await openOwnChat(ctx, me.id, conversation.id))
@@ -721,6 +744,8 @@ export function createBot({
         await tryTo(() => ctx.editMessageText(texts.assignDone(conversation.number, operatorHandle(target))))
         await answer(ctx)
 
+        // FR-36: in topics mode the conversation stays in its topic; nothing goes to private chats.
+        if (conversation.deliveryMode === 'topics') return
         // FR-14, FR-15: the new assignee's messages keep going where they went; "Switch to" is one press.
         // FR-32: through the queue, with retries; files that waited follow it in the same FIFO.
         await outbox?.taken({ conversationId: conversation.id, operatorId: target.id, kind: 'assigned', by: handleOf(ctx.from) })
@@ -745,6 +770,8 @@ export function createBot({
         const me = await findOperator(db, workspaceId, ctx.from.id)
         const released = me ? await releaseAs(me.id, conversation.id) : undefined
         if (!released) return void (await alert(ctx, texts.notYours))
+        // FR-39: pressed on the card in the topic; the card shows the new state.
+        if (conversation.deliveryMode === 'topics') return void (await answer(ctx, { text: texts.releasedTopic(conversation.number) }))
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
         await answer(ctx, { text: texts.releasedToast })
         await sendWithChats(ctx.from.id, me!.id, texts.released(conversation.number))
@@ -765,6 +792,7 @@ export function createBot({
         if (conversation.status === 'finished') return void (await alert(ctx, texts.chatFinished))
         const finished = await finishAsOperator(conversation.id, ctx.from)
         if (!finished) return void (await alert(ctx, texts.notYours))
+        if (conversation.deliveryMode === 'topics') return void (await answer(ctx, { text: texts.finishedTopic(conversation.number) }))
         await tryTo(() => ctx.editMessageReplyMarkup({ reply_markup: undefined }))
         await answer(ctx)
         const me = (await findOperator(db, workspaceId, ctx.from.id))!

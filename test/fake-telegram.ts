@@ -27,7 +27,7 @@ export class FakeTelegram {
   /** Status per user id; users not listed are unknown to the chat (Telegram answers 400). */
   members = new Map<number, MemberStatus>()
   /** Messages the bot has posted, by `${chatId}:${messageId}`. */
-  messages = new Map<string, { text: string; reply_markup?: unknown }>()
+  messages = new Map<string, { text: string; reply_markup?: unknown; thread?: number }>()
   /** Files operators "uploaded" to Telegram, by file_id. */
   files = new Map<string, Buffer>()
   /** Stands in for downloading https://api.telegram.org/file/bot<token>/<file_path>. */
@@ -42,6 +42,11 @@ export class FakeTelegram {
   forum = false
   /** getChatMember for the bot itself (FR-37): its status and the "Manage topics" right. */
   botMember: { status: 'administrator' | 'member' | 'left'; can_manage_topics?: boolean } = { status: 'member' }
+  /** Forum topics the bot created (FR-38), by message_thread_id. */
+  topics = new Map<number, { name: string; closed: boolean; deleted: boolean }>()
+  private nextThreadId = 500
+  /** Make the next N calls of a method fail with this Telegram answer (e.g. a 400 refusal or a 429). */
+  refusals = new Map<string, { count: number; error_code: number; description: string; retry_after?: number }>()
   /** Make the next N calls of a method fail like a Telegram outage (HTTP 500). */
   failures = new Map<string, number>()
   private nextMessageId = 1000
@@ -62,10 +67,42 @@ export class FakeTelegram {
       this.failures.set(method, failing - 1)
       return { ok: false, error_code: 500, description: 'Internal Server Error' }
     }
+    const refusal = this.refusals.get(method)
+    if (refusal && refusal.count > 0) {
+      refusal.count--
+      const { error_code, description, retry_after } = refusal
+      return { ok: false, error_code, description, ...(retry_after ? { parameters: { retry_after } } : {}) }
+    }
     if (['sendMessage', 'sendPhoto', 'sendDocument'].includes(method) && this.blocked.has(p.chat_id as number)) {
       return { ok: false, error_code: 403, description: 'Forbidden: bot was blocked by the user' }
     }
+    const thread = p.message_thread_id as number | undefined
+    if (['sendMessage', 'sendPhoto', 'sendDocument'].includes(method) && thread !== undefined) {
+      const topic = this.topics.get(thread)
+      if (!topic || topic.deleted) return { ok: false, error_code: 400, description: 'Bad Request: message thread not found' }
+    }
     switch (method) {
+      case 'createForumTopic': {
+        const message_thread_id = this.nextThreadId++
+        this.topics.set(message_thread_id, { name: p.name as string, closed: false, deleted: false })
+        return { ok: true, result: { message_thread_id, name: p.name, icon_color: 7322096 } }
+      }
+      case 'editForumTopic':
+      case 'closeForumTopic':
+      case 'reopenForumTopic': {
+        const topic = this.topics.get(p.message_thread_id as number)
+        if (!topic || topic.deleted) return { ok: false, error_code: 400, description: 'Bad Request: TOPIC_ID_INVALID' }
+        const notModified = { ok: false, error_code: 400, description: 'Bad Request: TOPIC_NOT_MODIFIED' }
+        if (method === 'editForumTopic') {
+          if (topic.name === p.name) return notModified
+          topic.name = p.name as string
+        } else {
+          const closed = method === 'closeForumTopic'
+          if (topic.closed === closed) return notModified
+          topic.closed = closed
+        }
+        return { ok: true, result: true }
+      }
       case 'getChat':
         return {
           ok: true,
@@ -83,7 +120,7 @@ export class FakeTelegram {
       }
       case 'sendMessage': {
         const message_id = this.nextMessageId++
-        this.messages.set(`${p.chat_id}:${message_id}`, { text: p.text as string, reply_markup: p.reply_markup })
+        this.messages.set(`${p.chat_id}:${message_id}`, { text: p.text as string, reply_markup: p.reply_markup, thread } as never)
         return {
           ok: true,
           result: { message_id, date: Math.floor(Date.now() / 1000), chat: { id: p.chat_id }, text: p.text },
@@ -97,6 +134,7 @@ export class FakeTelegram {
           reply_markup: p.reply_markup,
           kind: method === 'sendPhoto' ? 'photo' : 'document',
           file: p.photo ?? p.document,
+          thread,
         } as never)
         return { ok: true, result: { message_id, date: Math.floor(Date.now() / 1000), chat: { id: p.chat_id } } }
       }
@@ -112,8 +150,9 @@ export class FakeTelegram {
       }
       case 'editMessageText': {
         const key = `${p.chat_id}:${p.message_id}`
-        const current = this.messages.get(key)
-        if (!current) return { ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }
+        const current = this.messages.get(key) as { text: string; reply_markup?: unknown; thread?: number } | undefined
+        if (current?.thread !== undefined && this.topics.get(current.thread)?.deleted) this.messages.delete(key)
+        if (!this.messages.has(key) || !current) return { ok: false, error_code: 400, description: 'Bad Request: message to edit not found' }
         if (current.text === p.text && JSON.stringify(current.reply_markup) === JSON.stringify(p.reply_markup)) {
           return {
             ok: false,
@@ -121,12 +160,24 @@ export class FakeTelegram {
             description: 'Bad Request: message is not modified: specified new message content and reply markup are exactly the same',
           }
         }
-        this.messages.set(key, { text: p.text as string, reply_markup: p.reply_markup })
+        this.messages.set(key, { text: p.text as string, reply_markup: p.reply_markup, thread: current.thread } as never)
         return { ok: true, result: true }
       }
       default:
         return { ok: true, result: true }
     }
+  }
+
+  /** Someone deleted a topic in the group, with everything in it. */
+  deleteTopic(threadId: number): void {
+    this.topics.get(threadId)!.deleted = true
+  }
+
+  /** What the bot posted in a topic, in order: texts and captions, with the method and buttons. */
+  inTopic(threadId: number): { method: string; text: string; reply_markup?: any }[] {
+    return this.calls
+      .filter((c) => ['sendMessage', 'sendPhoto', 'sendDocument'].includes(c.method) && c.payload.message_thread_id === threadId)
+      .map((c) => ({ method: c.method, text: (c.payload.text ?? c.payload.caption ?? '') as string, reply_markup: c.payload.reply_markup }))
   }
 
   sent(chatId?: number): string[] {
@@ -143,6 +194,7 @@ export class FakeTelegram {
   reset(): void {
     this.calls = []
     this.failures.clear()
+    this.refusals.clear()
     this.blocked.clear()
   }
 

@@ -354,7 +354,7 @@ The model has ten entities and is stored in PostgreSQL. Chadder's database is th
 | Entity | Key fields |
 | --- | --- |
 | Workspace | id, name, public_key (the widget's siteKey), session_secret (signs visitorTokens), last_conversation_number, tg_group_id, bot_in_group (yes/no) |
-| Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at, tg_topic_id (the visitor topic in topics mode, FR-38) |
+| Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at, tg_topic_id (the visitor topic in topics mode, FR-38), tg_topic_title (its current title, so it is renamed only when the card lines change) |
 | Operator | id, workspace_id, tg_user_id, tg_username, display_name, active_conversation_id, left_group_at |
 | Conversation | id, number, workspace_id, visitor_id, status, assignee_id, assignment_note (how the assignee got it, shown on the card), finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, delivery_mode (dm / topics, the mode it started in, FR-36; dm for conversations from before release 0.3), created_at, finished_at |
 | Message | id, conversation_id, author_type (visitor / operator / system), author_id, visibility (public / internal: an internal note, FR-41; public by default), text, client_message_id (visitor messages, unique per visitor, FR-31), tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |

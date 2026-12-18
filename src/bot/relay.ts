@@ -1,6 +1,8 @@
-// Visitor → operator: a visitor message in a taken conversation goes to the assignee's
-// private chat as "#142 · Jane: text" (FR-15). Runs as a queue job; Telegram errors throw
-// and the queue retries (FR-21). Delivering twice is avoided with delivered_to_tg_at.
+// Visitor → team. In private-chat mode a visitor message in a taken conversation goes to the
+// assignee's private chat as "#142 · Jane: text" (FR-15). In topics mode every visitor message
+// is posted in the visitor's topic as "Jane: text", below the card (FR-39). Runs as a queue job;
+// Telegram errors throw and the queue retries (FR-21). Delivering twice is avoided with
+// delivered_to_tg_at.
 import { eq } from 'drizzle-orm'
 import { InputFile, type Api } from 'grammy'
 import { filesOf } from '../attachments.js'
@@ -8,15 +10,24 @@ import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors } from '../db/schema.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
 import { escapeHtml } from './card.js'
+import { postOrEditCard } from './card-sync.js'
 import { rememberDm } from './operator-messages.js'
 import { splitText } from './split-text.js'
 import { isPermanentRefusal, markUnreachable, type DeliveryDeps } from './taken-delivery.js'
+import { inVisitorTopic } from './topics.js'
 
 export type RelayResult = 'sent' | 'already_sent' | 'skipped' | 'unreachable'
 
 export { visitorFirstName } from '../identity/visitor-name.js'
 
 export async function relayVisitorMessage(deps: DeliveryDeps, messageId: string): Promise<RelayResult> {
+  const [target] = await deps.db
+    .select({ conversationId: conversations.id, mode: conversations.deliveryMode })
+    .from(messages)
+    .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+    .where(eq(messages.id, messageId))
+  if (!target) return 'skipped'
+  if (target.mode === 'topics') return postInTopic(deps, target.conversationId, messageId)
   try {
     return await relay(deps.db, deps.api, messageId)
   } catch (err) {
@@ -48,49 +59,91 @@ async function relay(db: Db, api: Api, messageId: string): Promise<RelayResult> 
   // Released or finished meanwhile: the card (or the next assignee's history) shows it.
   if (conversation.status !== 'taken' || !assignee) return 'skipped'
 
-  const first = visitorFirstName(visitor.attributes)
-  const label = `<b>#${conversation.number} · ${escapeHtml(first)}:</b>`
-  const text = message.text ?? ''
-  const files = await filesOf(db, messageId)
-  let lastId = 0
-
-  // FR-33: the whole text, in parts "#142 · Jane (1/2):" when it is longer than one message.
-  // Every part is remembered, so a reply to any of them goes to this conversation (FR-15).
-  const sendText = async () => {
-    const parts = splitText(text, TELEGRAM_LIMIT - `#${conversation.number} · ${first} (99/99): `.length)
-    for (const [i, part] of parts.entries()) {
-      const head = parts.length > 1 ? `<b>#${conversation.number} · ${escapeHtml(first)} (${i + 1}/${parts.length}):</b>` : label
-      lastId = (await api.sendMessage(assignee.tgUserId, `${head} ${escapeHtml(part)}`, { parse_mode: 'HTML' })).message_id
-      await rememberDm(db, assignee.tgUserId, lastId, conversation.id)
-    }
-  }
-
-  if (files.length === 0) {
-    await sendText()
-  } else {
-    // FR-16: each file as a photo or document; the first one carries the label and, if it fits
-    // into a caption, the text. A longer text follows in its own messages (FR-33).
-    const textInCaption = `#${conversation.number} · ${first}: ${text}`.length <= CAPTION_LIMIT
-    for (const [i, file] of files.entries()) {
-      const caption = i === 0 && textInCaption ? `${label} ${escapeHtml(text)}`.trim() : label
-      const input = new InputFile(file.data ?? Buffer.alloc(0), file.filename)
-      const options = { caption, parse_mode: 'HTML' as const }
-      const sent =
-        isTelegramPhoto(file.mimeType, file.size)
-          ? await api.sendPhoto(assignee.tgUserId, input, options)
-          : await api.sendDocument(assignee.tgUserId, input, options)
-      lastId = sent.message_id
-      // FR-15: a reply to any of the files goes to this conversation.
-      await rememberDm(db, assignee.tgUserId, lastId, conversation.id)
-    }
-    if (!textInCaption && text) await sendText()
-  }
+  const lastId = await postVisitorMessage(
+    db,
+    api,
+    { chatId: assignee.tgUserId },
+    `#${conversation.number} · ${visitorFirstName(visitor.attributes)}`,
+    message.text ?? '',
+    messageId,
+    // FR-15: every part and file is remembered, so a reply to any of them goes to this conversation.
+    (id) => rememberDm(db, assignee.tgUserId, id, conversation.id),
+  )
 
   await db
     .update(messages)
     .set({ tgMessageId: lastId, deliveredToTgAt: new Date() })
     .where(eq(messages.id, messageId))
   return 'sent'
+}
+
+/** FR-39: a visitor message in the visitor's topic, after the card. */
+async function postInTopic(deps: DeliveryDeps, conversationId: string, messageId: string): Promise<RelayResult> {
+  return inVisitorTopic(deps, conversationId, async ({ groupId, threadId, conversation, visitor }) => {
+    const [message] = await deps.db.select().from(messages).where(eq(messages.id, messageId))
+    if (!message) return 'skipped'
+    if (message.deliveredToTgAt) return 'already_sent'
+    // The card comes first: on the conversation's first message, or in a topic created again.
+    if (conversation.tgCardMessageId === null) await postOrEditCard(deps, conversationId, threadId)
+    const lastId = await postVisitorMessage(
+      deps.db,
+      deps.api,
+      { chatId: groupId, threadId },
+      visitorFirstName(visitor.attributes),
+      message.text ?? '',
+      messageId,
+    )
+    await deps.db.update(messages).set({ tgMessageId: lastId, deliveredToTgAt: new Date() }).where(eq(messages.id, messageId))
+    return 'sent' as const
+  })
+}
+
+/**
+ * Sends a visitor message labelled with `name` ("#142 · Jane" or "Jane"). FR-33: the whole
+ * text, in parts "Jane (1/2):" when it is longer than one message. FR-16: each file as a
+ * photo or document; the first carries the label and, if it fits into a caption, the text;
+ * a longer text follows in its own messages. Returns the id of the last message sent.
+ */
+async function postVisitorMessage(
+  db: Db,
+  api: Api,
+  to: { chatId: number; threadId?: number },
+  name: string,
+  text: string,
+  messageId: string,
+  onSent: (tgMessageId: number) => Promise<void> = async () => {},
+): Promise<number> {
+  const label = `<b>${escapeHtml(name)}:</b>`
+  const where = to.threadId !== undefined ? { message_thread_id: to.threadId } : {}
+  const files = await filesOf(db, messageId)
+  let lastId = 0
+
+  const sendText = async () => {
+    const parts = splitText(text, TELEGRAM_LIMIT - `${name} (99/99): `.length)
+    for (const [i, part] of parts.entries()) {
+      const head = parts.length > 1 ? `<b>${escapeHtml(name)} (${i + 1}/${parts.length}):</b>` : label
+      lastId = (await api.sendMessage(to.chatId, `${head} ${escapeHtml(part)}`, { parse_mode: 'HTML', ...where })).message_id
+      await onSent(lastId)
+    }
+  }
+
+  if (files.length === 0) {
+    await sendText()
+  } else {
+    const textInCaption = `${name}: ${text}`.length <= CAPTION_LIMIT
+    for (const [i, file] of files.entries()) {
+      const caption = i === 0 && textInCaption ? `${label} ${escapeHtml(text)}`.trim() : label
+      const input = new InputFile(file.data ?? Buffer.alloc(0), file.filename)
+      const options = { caption, parse_mode: 'HTML' as const, ...where }
+      const sent = isTelegramPhoto(file.mimeType, file.size)
+        ? await api.sendPhoto(to.chatId, input, options)
+        : await api.sendDocument(to.chatId, input, options)
+      lastId = sent.message_id
+      await onSent(lastId)
+    }
+    if (!textInCaption && text) await sendText()
+  }
+  return lastId
 }
 
 /** Telegram limits: 4096 characters in a message, 1024 in a caption. */

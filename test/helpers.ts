@@ -66,7 +66,12 @@ export function identityToken(claims: Record<string, unknown> & { sub: string },
 }
 
 /** Runs Telegram work right away instead of through the queue, so tests are deterministic. */
-export function inlineOutbox(db: Db, api: () => Api, config: Config): Outbox {
+export function inlineOutbox(
+  db: Db,
+  api: () => Api,
+  config: Config,
+  topicsCheck?: () => { refused(): Promise<unknown> } | undefined,
+): Outbox {
   const outbox: Outbox = {
     // Tests run Telegram work synchronously, so jobs saved "in the transaction" run after the commit.
     inTransaction: () => {
@@ -79,8 +84,9 @@ export function inlineOutbox(db: Db, api: () => Api, config: Config): Outbox {
         },
       }
     },
-    card: async (id) => void (await syncCard({ db, api: api(), config }, id)),
-    relay: async (_conversationId, messageId) => void (await relayVisitorMessage({ db, api: api(), config }, messageId)),
+    card: async (id) => void (await syncCard({ db, api: api(), config, topicsCheck }, id)),
+    relay: async (_conversationId, messageId) =>
+      void (await relayVisitorMessage({ db, api: api(), config, topicsCheck }, messageId)),
     taken: async (job) => void (await deliverTaken({ db, api: api(), config }, { ...job, since: new Date().toISOString() })),
     notify: async (conversationId, chatId, text, chatButtonsOf) =>
       void (await sendNotice(db, api(), { chatId, text, chatButtonsOf, conversationId })),
