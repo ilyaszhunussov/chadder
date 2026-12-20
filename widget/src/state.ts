@@ -36,7 +36,13 @@ export function applyEvent(state: ChatState, event: LiveEvent): ChatState {
       if (state.messages.some((m) => m.id === event.data.id)) return state
       return { ...state, messages: [...state.messages, event.data] }
     }
-    case 'conversation.assigned': {
+    case 'message.updated': {
+      // FR-43: the operator fixed a message; it keeps its place and does not count as new.
+      const at = state.messages.findIndex((m) => m.id === event.data.id)
+      if (at < 0) return state
+      return { ...state, messages: state.messages.map((m, i) => (i === at ? event.data : m)) }
+    }
+        case 'conversation.assigned': {
       if (event.data.conversationId !== state.conversationId) return state
       const name = event.data.operatorName
       const notes =

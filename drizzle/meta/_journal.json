@@ -64,6 +64,13 @@
       "when": 1797583979731,
       "tag": "0008_topic_title",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797786336964,
+      "tag": "0009_message_edited_at",
+      "breakpoints": true
     }
   ]
 }

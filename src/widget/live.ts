@@ -8,12 +8,15 @@ import { firstName, messageViewById, type MessageView } from './conversations.js
 
 export type LiveEvent =
   | { type: 'message.created'; data: MessageView }
+  | { type: 'message.updated'; data: MessageView }
   | { type: 'conversation.assigned'; data: { conversationId: string; operatorName: string | null } }
   | { type: 'conversation.finished'; data: { conversationId: string; by: 'operator' | 'visitor' } }
 
 /** What the rest of Chadder calls when something the visitor should see happens. */
 export interface Live {
   messageCreated(conversationId: string, messageId: string): Promise<void>
+  /** FR-43: an operator edited a message the visitor has; notes are never sent (FR-41). */
+  messageUpdated(conversationId: string, messageId: string): Promise<void>
   /** Someone took, was assigned or released the conversation (operatorName null = waiting again). */
   assigneeChanged(conversationId: string): Promise<void>
   finished(conversationId: string, by: 'operator' | 'visitor'): Promise<void>
@@ -42,6 +45,12 @@ export class LiveHub implements Live {
     const visitorId = await this.visitorOf(conversationId)
     const message = visitorId && this.sockets.has(visitorId) ? await messageViewById(this.db, messageId) : undefined
     if (visitorId && message) this.send(visitorId, { type: 'message.created', data: message })
+  }
+
+  async messageUpdated(conversationId: string, messageId: string) {
+    const visitorId = await this.visitorOf(conversationId)
+    const message = visitorId && this.sockets.has(visitorId) ? await messageViewById(this.db, messageId) : undefined
+    if (visitorId && message) this.send(visitorId, { type: 'message.updated', data: message })
   }
 
   async assigneeChanged(conversationId: string) {
@@ -81,6 +90,7 @@ export class LiveHub implements Live {
 /** Does nothing; used when there is no live hub (some tests). */
 export const noLive: Live = {
   messageCreated: async () => undefined,
+  messageUpdated: async () => undefined,
   assigneeChanged: async () => undefined,
   finished: async () => undefined,
 }

@@ -313,6 +313,7 @@ How the visitor is identified is described in "Visitor identification"; what the
 - **FR-16.** Text, photos and files up to 20 MB are supported both ways. Files a visitor sends before the conversation is taken show as "📎" on the card and reach the operator when they take it. Files are stored in PostgreSQL; S3 storage is planned but not available yet (`storage.files: s3` is refused at startup).
 - **FR-17.** The assignee ends the conversation with "Finish conversation" (or /finish) or returns it to the shared pool with "Release". Finishing removes all watchers (FR-25) and the card loses its buttons.
 - **FR-18.** A finished conversation is never reopened. The visitor's next message creates a new conversation and a new card that links to the previous one.
+- **FR-43.** When an operator edits the text or caption of their message in Telegram (in the private chat or in a visitor topic) and that message reached the visitor, the widget shows the new text, marked "edited" in the visitor's language. This works only while the conversation is open; after it is finished an edit changes nothing. An edit never changes where a message went: a sent message stays sent, also when its new text starts with `//`, and a message that was not sent (an internal note, or a message the bot said was not sent) is not sent by editing it; a note's new text is kept for History. Replacing a photo or file is not followed, and neither are deletions: Telegram does not tell bots about them.
 
 ### Edge cases
 
@@ -357,7 +358,7 @@ The model has ten entities and is stored in PostgreSQL. Chadder's database is th
 | Visitor | id, workspace_id, external_id (`sub` from the identity token or an anonymous visitor ID, unique per workspace), attributes (JSON with the collected fields), attributes_updated_at, tg_topic_id (the visitor topic in topics mode, FR-38), tg_topic_title (its current title, so it is renamed only when the card lines change) |
 | Operator | id, workspace_id, tg_user_id, tg_username, display_name, active_conversation_id, left_group_at |
 | Conversation | id, number, workspace_id, visitor_id, status, assignee_id, assignment_note (how the assignee got it, shown on the card), finished_by (operator / visitor), previous_conversation_id, tg_card_message_id, page_url, delivery_mode (dm / topics, the mode it started in, FR-36; dm for conversations from before release 0.3), created_at, finished_at |
-| Message | id, conversation_id, author_type (visitor / operator / system), author_id, visibility (public / internal: an internal note, FR-41; public by default), text, client_message_id (visitor messages, unique per visitor, FR-31), tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |
+| Message | id, conversation_id, author_type (visitor / operator / system), author_id, visibility (public / internal: an internal note, FR-41; public by default), text, edited_at (when the operator last edited the text, FR-43), client_message_id (visitor messages, unique per visitor, FR-31), tg_message_id, delivered_to_tg_at, created_at. Attachments are linked through Attachment.message_id |
 | Watcher | id, conversation_id, operator_id, created_at (watchers from Check chat; deleted on Stop watching and when the conversation ends) |
 | Attachment | id, message_id (empty until the message is sent), filename, mime_type, size, data (bytea when `storage.files: postgres`) or s3_key (when s3) |
 | DmMessage | tg_chat_id, tg_message_id, conversation_id: which conversation each message in an operator's private chat belongs to (relayed messages and files, notices, the "You took chat" message, the operator's own messages); used for replies (FR-15). Telegram message ids are unique per chat, but start over with a new bot, so the latest record wins |
@@ -558,6 +559,7 @@ The first version is done when every item passes on a test website with the widg
 - [ ] Without topics turned on or without the "Manage topics" right, Chadder says so in the log and in the group, and new conversations work in private-chat mode (FR-37).
 - [ ] Switching `telegram.mode` both ways keeps open conversations in the mode they started in, with nothing lost or sent twice (SC-12, FR-42).
 - [ ] 30 visitor messages within one minute across three conversations all appear in the group, in order within each conversation.
+- [ ] An operator's edit of a sent message shows in the widget as edited, in both modes; notes and unsent messages are never sent by an edit (FR-43).
 - [ ] All of the above, checked end to end with a real bot, two operators and two visitors, in Telegram on desktop and on a phone.
 
 ## Work plan
@@ -610,7 +612,8 @@ Starts after release 0.2 is out. The same way of working: one task per session, 
 | 28 | Operator messages in topics: only the assignee reaches the visitor, the check when saved, files both ways | FR-40 | SC-10, SC-11: messages from the assignee, another member, in a New conversation and in a closed topic |
 | 29 | Internal notes: `visibility`, the ✍ reaction or the reply, `//`, the filter in the widget API and WebSocket, notes in History | FR-41 | SC-11; the widget API never returns a note |
 | 30 | Topics mode edge cases: the Assign announcement, an operator leaving, the bot removed and added back, End chat from the widget | FR-19, FR-20, FR-39 | SC-6, SC-8 and SC-9 in topics mode |
-| 31 | Release 0.3.0 and the end-to-end check | Release 0.3 criteria | Every item of "Release 0.3: topics mode" passes with a real bot |
+| 31 | Edited messages: `edited_message` in both modes, `Message.edited_at`, the `message.updated` event and "edited" in the widget | FR-43 | Tests: an edit in the private chat and in a topic reaches the widget; a note, an unsent message and a finished conversation stay as they are |
+| 32 | Release 0.3.0 and the end-to-end check | Release 0.3 criteria | Every item of "Release 0.3: topics mode" passes with a real bot |
 
 Planned next, each with its spec written before it starts: **0.4**, the widget (sending, sent and failed states with retry, End chat errors, a full resync after reconnecting), the last finished conversation in the widget, and files for the next assignee; **0.5**, the conversation's context from the website, the conversation queue in Telegram, reminders and working hours.
 

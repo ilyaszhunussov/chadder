@@ -141,6 +141,8 @@ export const messages = pgTable(
     // FR-41: internal notes are never returned by the widget API or sent over the WebSocket.
     visibility: messageVisibility('visibility').notNull().default('public'),
     text: text('text'),
+    // FR-43: when the operator last edited the text in Telegram; null if never.
+    editedAt: timestamp('edited_at', { withTimezone: true }),
     // FR-31: the id the widget gave a visitor message, so a resend is recognised.
     clientMessageId: uuid('client_message_id'),
     tgMessageId: tgId('tg_message_id'),

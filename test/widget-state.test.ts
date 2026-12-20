@@ -12,6 +12,7 @@ const msg = (id: string, authorType: Message['authorType'] = 'visitor', text = i
   text,
   attachments: [],
   createdAt: '2026-12-10T10:00:00Z',
+  editedAt: null,
 })
 const conv = (id: string, status: Conversation['status'], messages: Message[], operatorName: string | null = null): Conversation => ({
   id,
@@ -129,5 +130,20 @@ describe('FR-31: the same draft keeps its clientMessageId', () => {
 
   it('uuid() gives a v4 UUID', () => {
     expect(uuid()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+  })
+})
+
+describe('edited messages (FR-43)', () => {
+  it('message.updated replaces the message in place; unknown ids and the unread count are left alone', () => {
+    let s = fromConversation(conv('c1', 'taken', [msg('m1'), msg('m2', 'operator', 'Hi Jnae'), msg('m3')], 'Anna'))
+    s = applyEvent(s, { type: 'message.updated', data: { ...msg('m2', 'operator', 'Hi Jane'), editedAt: '2026-12-10T10:01:00Z' } })
+    expect(s.messages.map((m) => m.text)).toEqual(['m1', 'Hi Jane', 'm3'])
+    expect(s.messages[1]!.editedAt).toBe('2026-12-10T10:01:00Z')
+    const same = applyEvent(s, { type: 'message.updated', data: msg('unknown', 'operator') })
+    expect(same).toBe(s)
+  })
+
+  it('"edited" is translated in every widget language', () => {
+    expect(['en', 'de', 'fr', 'it'].map((l) => textsFor(l as never).edited)).toEqual(['edited', 'bearbeitet', 'modifié', 'modificato'])
   })
 })

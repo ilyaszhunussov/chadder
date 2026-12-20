@@ -230,6 +230,31 @@ export class FakeTelegram {
     })
   }
 
+  /** FR-43: a member edits their message; `chat` is the private chat (their id) or a topic of the group. */
+  edited(
+    from: TgUser,
+    messageId: number,
+    content: { text: string } | { caption: string; photo?: unknown[] },
+    chat: { groupId: number; threadId: number } | 'private' = 'private',
+  ) {
+    return this.update({
+      edited_message: {
+        message_id: messageId,
+        date: Math.floor(Date.now() / 1000) - 60,
+        edit_date: Math.floor(Date.now() / 1000),
+        from: { is_bot: false, ...from },
+        ...(chat === 'private'
+          ? { chat: { id: from.id, type: 'private', first_name: from.first_name } }
+          : {
+              chat: { id: chat.groupId, type: 'supergroup', title: 'Acme Support', is_forum: true },
+              message_thread_id: chat.threadId,
+              is_topic_message: true,
+            }),
+        ...content,
+      },
+    })
+  }
+
   privateMessage(from: TgUser, text: string) {
     return this.update({
       message: {

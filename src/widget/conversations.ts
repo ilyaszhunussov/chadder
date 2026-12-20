@@ -32,6 +32,8 @@ export interface MessageView {
   text: string | null
   attachments: AttachmentView[]
   createdAt: string
+  /** FR-43: when the operator last edited the text; null if never. */
+  editedAt: string | null
 }
 
 /** Finds or creates a visitor without touching their stored attributes. */
@@ -241,5 +243,6 @@ function messageView(
     text: message.text,
     attachments,
     createdAt: message.createdAt.toISOString(),
+    editedAt: message.editedAt?.toISOString() ?? null,
   }
 }

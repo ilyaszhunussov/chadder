@@ -23,6 +23,7 @@ export const styles = `
 .header .x { font-size: 18px; line-height: 1; }
 .body { flex: 1; overflow-y: auto; padding: 16px 12px; display: flex; flex-direction: column; gap: 8px; }
 .spacer { flex: 1; }
+.edited { font-size: 11px; opacity: 0.6; white-space: nowrap; }
 .author { font-size: 11px; color: #6b7280; margin: 4px 0 -4px 2px; }
 .bubble { max-width: 80%; padding: 8px 12px; border-radius: 12px; white-space: pre-wrap; word-wrap: break-word; }
 .bubble.them { background: #f3f4f6; align-self: flex-start; border-bottom-left-radius: 4px; }

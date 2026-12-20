@@ -31,6 +31,7 @@ let seq = 0
 const pushed: string[] = []
 const live: Live = {
   messageCreated: async (_c, id) => void pushed.push(id),
+  messageUpdated: async (_c, id) => void pushed.push(`updated:${id}`),
   assigneeChanged: async () => undefined,
   finished: async () => undefined,
 }

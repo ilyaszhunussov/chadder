@@ -43,6 +43,7 @@ type Message = {
   text: string | null            // system messages: the English text; the widget shows its own translation (FR-26)
   attachments: Attachment[]
   createdAt: string
+  editedAt: string | null         // FR-43: when the operator last edited the text; null if never
 }
 
 type Attachment = {
@@ -84,6 +85,7 @@ Connect to `/api/widget/ws?token=<visitorToken>` (browsers cannot set headers on
 | --- | --- |
 | `message.created` | A `Message`: an operator reply or a system message (the closing text) |
 | `conversation.assigned` | `{ conversationId, operatorName }` (first name only, FR-28) on take, assign and handover; `operatorName: null` after Release (waiting again) |
+| `message.updated` | A `Message` the operator edited, with its new text and `editedAt` (FR-43); replaces the message with the same `id` |
 | `conversation.finished` | `{ conversationId, by: 'operator' \| 'visitor' }` |
 
 ## Embedding the widget
@@ -157,6 +159,7 @@ With `telegram.mode: topics` (FR-36) the rules above for the private chat apply 
 - **Visitor messages.** Posted in the topic as `Jane: <text>`, long texts as `Jane (1/2): <text>`; files as photos or documents with that label as the caption, as in the private chat (FR-33). They go through the send queue in the conversation's order; the queue honours `retry_after` from Telegram.
 - **Team messages.** A `message` update in the team group with a `message_thread_id` equal to a visitor's `tg_topic_id` belongs to that visitor's open conversation (FR-40). It is sent to the visitor when the conversation is in topics mode and taken, the author is the assignee, and the text does not start with `//`. Text, photos and documents are sent; other media get a note. Everything else from a member is saved as an internal note and marked with the `✍` reaction (`setMessageReaction`), or with a reply when the group does not allow that reaction (FR-41). Commands, messages from bots and service messages (topic created, closed, reopened, renamed) are never sent or saved as notes. Messages in General or in other topics are ignored.
 - **Commands.** `/finish` in a visitor topic finishes that visitor's open conversation, with the same rights as the "Finish chat" button.
+- **Edits (both modes, FR-43).** The bot also receives `edited_message`. An edit of an operator message that reached the visitor (found by the chat, the author and `tg_message_id`; in topics mode the visitor topic too) updates its text and `editedAt` while the conversation is open and sends `message.updated`; an internal note gets the new text for History only. Anything else is ignored.
 - **Checks.** At startup, after `/setup`, when a topic call is refused, on `my_chat_member` and `migrate_to_chat_id` for the team group, and on a new conversation while topics mode is unavailable (at most once a minute), Chadder calls `getChat` (`is_forum` must be true) and `getChatMember` for the bot (`can_manage_topics` must be true). Otherwise it uses private-chat mode for new conversations and posts the warning from "Topics mode" in the spec in General, at most once an hour (FR-37).
 
 ## Website → Chadder (identity token)

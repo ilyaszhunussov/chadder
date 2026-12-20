@@ -301,6 +301,7 @@ function MessageView({ message, client, t, showAuthor }: { message: Message; cli
       {showAuthor && message.operatorName && <div class="author">{message.operatorName}</div>}
       <div class={`bubble ${mine ? 'me' : 'them'}${mediaOnly ? ' media' : ''}`}>
         {message.text}
+        {message.editedAt && !mine && <span class="edited"> · {t.edited}</span>}
         {message.attachments.map((a) => (
           <FileView key={a.id} file={a} client={client} />
         ))}

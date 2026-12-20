@@ -17,6 +17,8 @@ export interface Message {
   text: string | null
   attachments: Attachment[]
   createdAt: string
+  /** FR-43: when the operator last edited the text; null if never. */
+  editedAt: string | null
 }
 
 export interface Conversation {
@@ -47,6 +49,7 @@ export interface FormField {
 
 export type LiveEvent =
   | { type: 'message.created'; data: Message }
+  | { type: 'message.updated'; data: Message }
   | { type: 'conversation.assigned'; data: { conversationId: string; operatorName: string | null } }
   | { type: 'conversation.finished'; data: { conversationId: string; by: 'operator' | 'visitor' } }
 

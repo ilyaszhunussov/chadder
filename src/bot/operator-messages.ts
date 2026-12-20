@@ -5,7 +5,7 @@
 // - a plain message goes to the active conversation, which only the operator's own actions set;
 // - otherwise nothing is sent and the bot asks "Which chat is this for?" (pending_dms);
 // - the conversation is checked again, under a row lock, at the moment the message is saved.
-import { and, asc, eq, lt, sql } from 'drizzle-orm'
+import { and, asc, eq, lt, ne, sql } from 'drizzle-orm'
 import type { Db } from '../db/client.js'
 import { attachments, conversations, dmMessages, messages, operators, pendingDms, visitors } from '../db/schema.js'
 import type { Operator } from './assignment.js'
@@ -257,4 +257,44 @@ export async function saveNote(
     }
     return note
   })
+}
+
+/**
+ * FR-43: an operator edited their message in Telegram. Only a message saved from that chat
+ * (the private chat for a private-chat conversation, the visitor's topic for a topics one), by
+ * that author, in an open conversation, gets the new text. Its visibility never changes, so an
+ * edit neither sends a note nor hides a sent message. Returns what changed, or undefined.
+ */
+export async function applyOperatorEdit(
+  db: Db,
+  input: {
+    workspaceId: string
+    tgUserId: number
+    tgMessageId: number
+    text: string | null
+    /** Where the edit happened. */
+    where: { kind: 'private' } | { kind: 'topic'; threadId: number }
+  },
+): Promise<{ conversationId: string; messageId: string; visible: boolean } | undefined> {
+  const [found] = await db
+    .select({ message: messages, conversation: conversations, topicId: visitors.tgTopicId })
+    .from(messages)
+    .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+    .innerJoin(visitors, eq(conversations.visitorId, visitors.id))
+    .innerJoin(operators, eq(messages.authorId, operators.id))
+    .where(
+      and(
+        eq(messages.tgMessageId, input.tgMessageId),
+        eq(messages.authorType, 'operator'),
+        eq(operators.tgUserId, input.tgUserId),
+        eq(operators.workspaceId, input.workspaceId),
+        ne(conversations.status, 'finished'),
+        eq(conversations.deliveryMode, input.where.kind === 'private' ? 'dm' : 'topics'),
+      ),
+    )
+  if (!found) return undefined
+  if (input.where.kind === 'topic' && found.topicId !== input.where.threadId) return undefined
+  if (found.message.text === input.text) return undefined // handled again, or only the formatting changed
+  await db.update(messages).set({ text: input.text, editedAt: new Date() }).where(eq(messages.id, found.message.id))
+  return { conversationId: found.conversation.id, messageId: found.message.id, visible: found.message.visibility === 'public' }
 }

@@ -27,6 +27,7 @@ import {
   rememberDm,
   resolveTarget,
   restorePending,
+  applyOperatorEdit,
   saveNote,
   saveOperatorMessage,
   savePending,
@@ -46,7 +47,7 @@ import { inVisitorTopic } from './topics.js'
 import { commandOf, isServiceMessage, NOTE_PREFIX, topicTarget } from './topic-messages.js'
 
 export const WEBHOOK_PATH = '/api/telegram/webhook'
-export const ALLOWED_UPDATES = ['message', 'callback_query', 'chat_member', 'my_chat_member'] as const
+export const ALLOWED_UPDATES = ['message', 'edited_message', 'callback_query', 'chat_member', 'my_chat_member'] as const
 
 export interface CreateBotOptions {
   token: string
@@ -327,6 +328,31 @@ export function createBot({
     })
     if (!saved) return void (await keepNote())
     if (saved) await live.messageCreated(conversation.id, saved.message.id)
+  })
+
+  // --- Edits (FR-43) -----------------------------------------------------------------
+
+  // An operator fixed a message in Telegram: the visitor sees the new text, marked edited.
+  // Where the message went does not change (see applyOperatorEdit).
+  handlers.on('edited_message', async (ctx) => {
+    const edit = ctx.editedMessage
+    if (!edit.from || edit.from.is_bot) return
+    let where: { kind: 'private' } | { kind: 'topic'; threadId: number }
+    if (ctx.chat.type === 'private') {
+      where = { kind: 'private' }
+    } else {
+      if (!edit.is_topic_message || edit.message_thread_id === undefined) return
+      if ((await loadWorkspace()).tgGroupId !== ctx.chat.id) return
+      where = { kind: 'topic', threadId: edit.message_thread_id }
+    }
+    const changed = await applyOperatorEdit(db, {
+      workspaceId,
+      tgUserId: edit.from.id,
+      tgMessageId: edit.message_id,
+      text: edit.text ?? edit.caption ?? null,
+      where,
+    })
+    if (changed?.visible) await live.messageUpdated(changed.conversationId, changed.messageId)
   })
 
   // --- Membership changes (FR-19, FR-20) -------------------------------------------
