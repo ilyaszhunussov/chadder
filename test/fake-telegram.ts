@@ -44,7 +44,8 @@ export class FakeTelegram {
   botMember: { status: 'administrator' | 'member' | 'left'; can_manage_topics?: boolean } = { status: 'member' }
   /** Forum topics the bot created (FR-38), by message_thread_id. */
   topics = new Map<number, { name: string; closed: boolean; deleted: boolean }>()
-  private nextThreadId = 500
+  // Different for every fake, like update ids: test files share one database and its visitors' topic ids.
+  private nextThreadId = 500 + Math.floor(Math.random() * 1_000_000_000)
   /** Make the next N calls of a method fail with this Telegram answer (e.g. a 400 refusal or a 429). */
   refusals = new Map<string, { count: number; error_code: number; description: string; retry_after?: number }>()
   /** Make the next N calls of a method fail like a Telegram outage (HTTP 500). */
@@ -354,7 +355,8 @@ export interface TgUser {
 }
 
 function entitiesFor(text: string) {
-  const command = /^\/\S+/.exec(text)
+  // Like Telegram: a slash, then letters, digits or _ (so "// note" is no command), then an optional @bot.
+  const command = /^\/[A-Za-z0-9_]+(@\w+)?/.exec(text)
   return command ? { entities: [{ type: 'bot_command', offset: 0, length: command[0].length }] } : {}
 }
 

@@ -208,6 +208,25 @@ The card shows the form fields. The browser remembers the visitor, so their conv
 - **Finish** ends the chat; **Release** gives it back to the team.
 - **/history** finds past conversations by period and sends a transcript.
 
+### Topics mode
+
+Instead of private chats, each visitor can get their own topic in the team group: the card, the visitor's messages and the team's answers all live there, and the whole team sees every conversation. Turn it on with
+
+```yaml
+telegram:
+  mode: topics             # dm (private chat with the bot, the default) | topics
+```
+
+and two settings in Telegram: turn on **Topics** in the group settings, and give the bot the **Manage topics** admin right. Until both are in place, the bot says so in General (at most once an hour) and new chats go to private chats as before.
+
+In a visitor topic:
+
+- **Take chat**, then just write in the topic: the visitor gets the messages of whoever took the chat. Photos and files work too.
+- Messages from everyone else, and any message starting with `//`, are internal notes: the bot marks them with ✍, the visitor never sees them, and History keeps them with 📝.
+- **Finish chat** (or `/finish` in the topic) ends the chat and closes the topic; the visitor's next message opens it again with a new card. **Release** gives the chat back to the team.
+
+Switching the mode is a config change and a restart. Chats that are open keep going where they started; new ones use the new mode.
+
 ## Configuration
 
 Settings are in `chadder.config.yaml` ([example with every option](chadder.config.example.yaml)), secrets in `.env`. Chadder checks both when it starts and, if something is wrong, refuses to start and says what.
@@ -226,6 +245,7 @@ The widget's colour, corner, greeting, default language and privacy policy link 
 ## Data and Telegram
 
 - **Your database is the record.** Conversations, visitor details from the token or form, and files are stored in your PostgreSQL. Nothing is sent to us or to any analytics or error-tracking service.
+- **Topics are named after the visitor** in topics mode (the first two card lines, e.g. name and company), so everyone in the group sees those in the topic list.
 - **Telegram sees what the team sees.** Cards and messages pass through Telegram's servers, and group and bot chats are not end-to-end encrypted. This is the trade-off for answering from Telegram. Show on the card only the details the team really needs (`card.fields`).
 - **Logs** contain IDs and technical events only: no names, emails, phone numbers, message texts or tokens.
 - **Transcripts are kept** until you delete them from the database. Link your privacy policy in the widget with `widget.privacyPolicyUrl`.

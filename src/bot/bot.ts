@@ -27,6 +27,7 @@ import {
   rememberDm,
   resolveTarget,
   restorePending,
+  saveNote,
   saveOperatorMessage,
   savePending,
   setActiveChat,
@@ -41,6 +42,7 @@ import { chatKeyboard, pressedButton, switchedText, type Pressed, type View } fr
 import type { OpenChat } from './operator-messages.js'
 import { texts } from './texts.js'
 import { TopicsCheck, type TopicsLogEntry } from './topics-check.js'
+import { inVisitorTopic } from './topics.js'
 import { commandOf, isServiceMessage, NOTE_PREFIX, topicTarget } from './topic-messages.js'
 
 export const WEBHOOK_PATH = '/api/telegram/webhook'
@@ -253,34 +255,66 @@ export function createBot({
     }
 
     const text = msg.text ?? msg.caption ?? null
-    if (text?.trimStart().startsWith(NOTE_PREFIX)) return
-    if (target.kind === 'finished') return void (await replyHere(texts.notSentFinished(target.number)))
+    const notePrefix = text?.trimStart().startsWith(NOTE_PREFIX) ?? false
+    // A note belongs to an open conversation; with none, a deliberate note just stays in the topic.
+    if (target.kind === 'finished') {
+      if (!notePrefix) await replyHere(texts.notSentFinished(target.number))
+      return
+    }
     const { conversation, assignee } = target
     if (conversation.deliveryMode === 'dm') {
-      return void (await replyHere(texts.notSentInDm(conversation.number, assignee ? operatorHandle(assignee) : undefined)))
+      if (!notePrefix) await replyHere(texts.notSentInDm(conversation.number, assignee ? operatorHandle(assignee) : undefined))
+      return
     }
-    if (conversation.status === 'new') {
-      return void (await replyHere(texts.notSentTakeFirst, {
-        inline_keyboard: [[{ text: '✋ Take chat', callback_data: `take:${conversation.number}` }]],
-      }))
-    }
-    if (assignee?.id !== me.id) return
 
     const photo = msg.photo?.at(-1) // the largest size
     const doc = msg.document
-    if (!msg.text && !photo && !doc) return void (await replyHere(texts.unsupportedMedia))
-    let file: OperatorFile | undefined
-    if (photo || doc) {
-      const fetched = await fetchOperatorFile({
-        fileId: photo?.file_id ?? doc!.file_id,
-        kind: photo ? 'photo' : 'document',
-        fileName: photo ? null : (doc!.file_name ?? null),
-        mimeType: photo ? 'image/jpeg' : (doc!.mime_type ?? null),
-        size: photo?.file_size ?? doc?.file_size ?? 0,
-      }, msg.message_id)
-      if (typeof fetched === 'string') return void (await replyHere(fetched))
-      file = fetched
+    let file: OperatorFile | string | undefined
+    const fetchFile = async () =>
+      (file ??=
+        photo || doc
+          ? await fetchOperatorFile(
+              {
+                fileId: photo?.file_id ?? doc!.file_id,
+                kind: photo ? 'photo' : 'document',
+                fileName: photo ? null : (doc!.file_name ?? null),
+                mimeType: photo ? 'image/jpeg' : (doc!.mime_type ?? null),
+                size: photo?.file_size ?? doc?.file_size ?? 0,
+              },
+              msg.message_id,
+            )
+          : undefined)
+
+    /** FR-41: saved for History, marked ✍ in the topic, or with a reply where that reaction is not allowed. */
+    const keepNote = async () => {
+      const fetched = await fetchFile()
+      const noteFile = typeof fetched === 'object' ? fetched : undefined
+      if (text === null && !noteFile) return // a sticker or a voice message: nothing to keep
+      const note = await saveNote(db, { conversationId: conversation.id, operatorId: me.id, text, tgMessageId: msg.message_id, file: noteFile })
+      if (!note) return // FR-30: handled again, already kept and marked
+      try {
+        await bot.api.setMessageReaction(ctx.chat.id, msg.message_id, [{ type: 'emoji', emoji: '✍' }])
+      } catch (e) {
+        if (!(e instanceof GrammyError) || e.error_code !== 400) throw e
+        await replyHere(texts.internalNote)
+      }
     }
+
+    // FR-40: while New nobody reaches the visitor; whoever writes is asked to take the chat first.
+    if (conversation.status === 'new') {
+      await keepNote()
+      if (!notePrefix) {
+        await replyHere(texts.notSentTakeFirst, {
+          inline_keyboard: [[{ text: '✋ Take chat', callback_data: `take:${conversation.number}` }]],
+        })
+      }
+      return
+    }
+    if (notePrefix || assignee?.id !== me.id) return void (await keepNote())
+
+    if (!msg.text && !photo && !doc) return void (await replyHere(texts.unsupportedMedia))
+    const fetched = await fetchFile()
+    if (typeof fetched === 'string') return void (await replyHere(fetched))
     // Checked when saved (FR-40): still open and still this author's, also after a slow download.
     const saved = await saveOperatorMessage(db, {
       conversationId: conversation.id,
@@ -288,9 +322,10 @@ export function createBot({
       text,
       tgChatId: ctx.chat.id,
       tgMessageId: msg.message_id,
-      file,
+      file: fetched,
       rememberDm: false,
     })
+    if (!saved) return void (await keepNote())
     if (saved) await live.messageCreated(conversation.id, saved.message.id)
   })
 
@@ -830,8 +865,15 @@ export function createBot({
         await tryTo(() => ctx.editMessageText(texts.assignDone(conversation.number, operatorHandle(target))))
         await answer(ctx)
 
-        // FR-36: in topics mode the conversation stays in its topic; nothing goes to private chats.
-        if (conversation.deliveryMode === 'topics') return
+        // FR-39: in topics mode the assignment is announced in the topic, which notifies the new
+        // assignee; nothing goes to private chats.
+        if (conversation.deliveryMode === 'topics') {
+          const announcement = texts.assignedInTopic(handleOf(ctx.from), conversation.number, operatorHandle(target))
+          await inVisitorTopic({ db, api: bot.api, config, topicsCheck: () => topics }, conversation.id, ({ groupId, threadId }) =>
+            bot.api.sendMessage(groupId, announcement, { message_thread_id: threadId }),
+          )
+          return
+        }
         // FR-14, FR-15: the new assignee's messages keep going where they went; "Switch to" is one press.
         // FR-32: through the queue, with retries; files that waited follow it in the same FIFO.
         await outbox?.taken({ conversationId: conversation.id, operatorId: target.id, kind: 'assigned', by: handleOf(ctx.from) })

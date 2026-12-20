@@ -5,6 +5,7 @@ import { attachmentsOf, linkVisitorUploads, type AttachmentView } from '../attac
 import type { DeliveryMode } from '../config.js'
 import type { Db } from '../db/client.js'
 import { conversations, messages, operators, visitors, workspaces } from '../db/schema.js'
+import { visibleToVisitor } from '../visibility.js'
 
 type Conversation = typeof conversations.$inferSelect
 type Message = typeof messages.$inferSelect
@@ -191,7 +192,7 @@ async function toView(db: Db, conversation: Conversation): Promise<ConversationV
     .select({ message: messages, operatorName: operators.displayName })
     .from(messages)
     .leftJoin(operators, eq(messages.authorId, operators.id))
-    .where(eq(messages.conversationId, conversation.id))
+    .where(and(eq(messages.conversationId, conversation.id), visibleToVisitor()))
     .orderBy(asc(messages.createdAt), asc(messages.id))
   const files = await attachmentsOf(
     db,
@@ -220,7 +221,7 @@ export async function messageViewById(db: Db, messageId: string): Promise<Messag
     .select({ message: messages, operatorName: operators.displayName })
     .from(messages)
     .leftJoin(operators, eq(messages.authorId, operators.id))
-    .where(eq(messages.id, messageId))
+    .where(and(eq(messages.id, messageId), visibleToVisitor()))
   if (!row) return undefined
   const files = await attachmentsOf(db, [messageId])
   return messageView(row.message, row.operatorName, files.get(messageId) ?? [])

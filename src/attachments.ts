@@ -1,8 +1,9 @@
 // Files in conversations (FR-16): photos and files up to 20 MB both ways, stored in
 // PostgreSQL (storage.files: postgres). Downloads never let a file run in the browser.
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, eq, inArray, isNull, or } from 'drizzle-orm'
 import type { Db } from './db/client.js'
 import { attachments, conversations, messages } from './db/schema.js'
+import { visibleToVisitor } from './visibility.js'
 
 export const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 export const MAX_ATTACHMENTS_PER_MESSAGE = 10
@@ -137,7 +138,8 @@ export async function visitorFile(db: Db, visitorId: string, attachmentId: strin
     .from(attachments)
     .leftJoin(messages, eq(attachments.messageId, messages.id))
     .leftJoin(conversations, eq(messages.conversationId, conversations.id))
-    .where(eq(attachments.id, attachmentId))
+    // An upload not sent yet has no message; a file in an internal note is never the visitor's (FR-41).
+    .where(and(eq(attachments.id, attachmentId), or(isNull(attachments.messageId), visibleToVisitor())))
   if (!row || (row.uploadedBy !== visitorId && row.conversationVisitor !== visitorId)) return undefined
   return row
 }

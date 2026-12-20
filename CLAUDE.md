@@ -66,6 +66,7 @@ Migrations are applied automatically on startup. Never edit a migration that is 
 - `src/workspace.ts`: creates the single workspace (siteKey, session secret) on first start.
 - `src/finish.ts`: finishing a conversation by the operator or the visitor (atomic, adds the closing system message, clears watchers and active chats).
 - `src/identity/visitor-name.ts`: the visitor's first name for labels.
+- `src/visibility.ts`: the one filter that keeps internal notes (FR-41) out of the widget API, the WebSocket and file downloads.
 - `src/attachments.ts`: files (FR-16): storage in PostgreSQL, ownership checks, safe download rules (only common images inline).
 - `src/widget/`: widget REST API and WebSocket (`routes.ts`), conversation rules (`conversations.ts`), visitorToken (`visitor-token.ts`), live updates to open widgets (`live.ts`, `LiveHub`), per-visitor rate limits (`rate-limit.ts`), anonymous mode: browser id and form validation (`anonymous.ts`).
 - `widget/src/`: the website widget (Preact in Shadow DOM): `index.tsx` (`Chadder.init`, `Chadder.logout`, FR-35), `App.tsx` (UI), `api.ts` (REST + WebSocket client), `state.ts` (pure state logic: events, unread badge, translated system messages; tested in `test/widget-state.test.ts`; the rendered widget is tested with happy-dom in `test/widget-user-switch.test.ts`), `texts.ts` (en, de, fr, it), `styles.ts`. Built by `scripts/build-widget.mjs`.

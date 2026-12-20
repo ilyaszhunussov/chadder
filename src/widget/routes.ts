@@ -15,6 +15,7 @@ import {
 } from '../attachments.js'
 import type { Config, DeliveryMode } from '../config.js'
 import { finishConversation } from '../finish.js'
+import { texts } from '../bot/texts.js'
 import { notifyWatchers, watcherChats } from '../bot/watchers.js'
 import { visitorFirstName } from '../identity/visitor-name.js'
 import type { Db } from '../db/client.js'
@@ -313,11 +314,17 @@ export async function widgetRoutes(app: FastifyInstance, { db, config, workspace
 
     if (outbox) {
       const tell = async () => {
+        if (open.conversation.deliveryMode === 'topics') {
+          // SC-6 in topics mode: "🔚 Jane ended chat #142." in the topic, then the card closes it.
+          await outbox.relay(finished.id, finished.closingMessageId)
+          await outbox.card(finished.id)
+          return
+        }
         await outbox.card(finished.id)
         if (open.assigneeTgUserId && open.assigneeId) {
           const name = visitorFirstName(open.visitorAttributes)
           // Also refreshes the assignee's chat buttons: this chat is gone from them (FR-15).
-          await outbox.notify(finished.id, open.assigneeTgUserId, `🔚 ${name} ended chat #${finished.number}.`, open.assigneeId)
+          await outbox.notify(finished.id, open.assigneeTgUserId, texts.visitorEnded(name, finished.number), open.assigneeId)
         }
         for (const chatId of watching) {
           await outbox.notify(finished.id, chatId, `✅ Chat #${finished.number} finished. Watching stopped.`)

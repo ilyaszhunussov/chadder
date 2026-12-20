@@ -153,7 +153,8 @@ export async function transcriptText(db: Db, conversationId: string): Promise<{ 
     }
     const author = m.authorType === 'visitor' ? first : operator ? operatorHandle(operator) : 'Operator'
     const body = [m.text ?? '', ...(files.get(m.id) ?? []).map((f) => `📎 ${f.filename}`)].filter(Boolean).join(' ')
-    lines.push(`${stamp} ${author}: ${body}`)
+    // FR-41: internal notes are in History, marked so nobody takes them for a reply.
+    lines.push(`${stamp} ${m.visibility === 'internal' ? '📝 ' : ''}${author}: ${body}`)
   }
   return { number: c.number, text: lines.join('\n') }
 }

@@ -30,6 +30,9 @@ export const texts = {
   releasedTopic: (n: number) => `You released chat #${n}.`,
   finishedTopic: (n: number) => `Chat #${n} finished.`,
   // FR-40: a message in a visitor topic that does not reach the visitor
+  assignedInTopic: (admin: string, n: number, to: string) => `${admin} assigned chat #${n} to ${to}.`,
+  visitorEnded: (visitor: string, n: number) => `🔚 ${visitor} ended chat #${n}.`,
+  internalNote: '📝 Internal note: not sent to the visitor.',
   notSentTakeFirst: '📝 Not sent: take the chat first.',
   notSentFinished: (n: number) => `Not sent: chat #${n} is finished. The visitor's next message reopens this topic.`,
   notSentInDm: (n: number, who?: string) =>

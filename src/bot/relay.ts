@@ -14,6 +14,7 @@ import { postOrEditCard } from './card-sync.js'
 import { rememberDm } from './operator-messages.js'
 import { splitText } from './split-text.js'
 import { isPermanentRefusal, markUnreachable, type DeliveryDeps } from './taken-delivery.js'
+import { texts } from './texts.js'
 import { inVisitorTopic } from './topics.js'
 
 export type RelayResult = 'sent' | 'already_sent' | 'skipped' | 'unreachable'
@@ -82,6 +83,16 @@ async function postInTopic(deps: DeliveryDeps, conversationId: string, messageId
   return inVisitorTopic(deps, conversationId, async ({ groupId, threadId, conversation, visitor }) => {
     const [message] = await deps.db.select().from(messages).where(eq(messages.id, messageId))
     if (!message) return 'skipped'
+    if (message.authorType === 'system') {
+      // SC-6: the visitor ended the chat; the card says so too and the topic is closed. The
+      // closing message is saved as delivered (the widget has it), so its Telegram id marks it sent.
+      if (message.tgMessageId !== null) return 'already_sent'
+      const sent = await deps.api.sendMessage(groupId, texts.visitorEnded(visitorFirstName(visitor.attributes), conversation.number), {
+        message_thread_id: threadId,
+      })
+      await deps.db.update(messages).set({ tgMessageId: sent.message_id }).where(eq(messages.id, messageId))
+      return 'sent' as const
+    }
     if (message.deliveredToTgAt) return 'already_sent'
     // The card comes first: on the conversation's first message, or in a topic created again.
     if (conversation.tgCardMessageId === null) await postOrEditCard(deps, conversationId, threadId)

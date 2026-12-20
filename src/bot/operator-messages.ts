@@ -222,3 +222,39 @@ export async function takePending(db: Db, id: string, operatorId: string): Promi
 export async function restorePending(db: Db, row: PendingDm) {
   await db.insert(pendingDms).values(row).onConflictDoNothing()
 }
+
+/**
+ * FR-41: an internal note in a visitor topic, saved with the conversation for History and never
+ * shown to the visitor. Returns undefined when it was saved before (FR-30: handled again).
+ */
+export async function saveNote(
+  db: Db,
+  input: { conversationId: string; operatorId: string; text: string | null; tgMessageId: number; file?: OperatorFile },
+) {
+  return db.transaction(async (tx) => {
+    const [note] = await tx
+      .insert(messages)
+      .values({
+        conversationId: input.conversationId,
+        authorType: 'operator',
+        authorId: input.operatorId,
+        visibility: 'internal',
+        text: input.text,
+        tgMessageId: input.tgMessageId,
+        deliveredToTgAt: new Date(),
+      })
+      .onConflictDoNothing()
+      .returning()
+    if (!note) return undefined
+    if (input.file) {
+      await tx.insert(attachments).values({
+        filename: input.file.filename,
+        mimeType: input.file.mimeType,
+        size: input.file.data.length,
+        data: input.file.data,
+        messageId: note.id,
+      })
+    }
+    return note
+  })
+}

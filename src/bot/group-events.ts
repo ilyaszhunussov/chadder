@@ -2,12 +2,12 @@
 // - An operator leaves or is removed: their open chats go to the owner or the first admin.
 // - The bot is removed: nothing is lost (everything is in the database); when it comes
 //   back it says so and reposts the cards of open conversations.
-import { and, asc, eq, ne } from 'drizzle-orm'
+import { and, asc, eq, isNull, ne } from 'drizzle-orm'
 import type { Api } from 'grammy'
 import type { ChatMember } from 'grammy/types'
 import type { Config } from '../config.js'
 import type { Db } from '../db/client.js'
-import { conversations, operators, watchers, workspaces } from '../db/schema.js'
+import { conversations, messages, operators, watchers, workspaces } from '../db/schema.js'
 import type { Outbox } from '../queue.js'
 import type { Live } from '../widget/live.js'
 import { assignConversation, findOperator } from './assignment.js'
@@ -55,7 +55,7 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
   await db.delete(watchers).where(eq(watchers.operatorId, leaver.id))
 
   const open = await db
-    .select({ id: conversations.id, number: conversations.number })
+    .select({ id: conversations.id, number: conversations.number, mode: conversations.deliveryMode })
     .from(conversations)
     .where(and(eq(conversations.assigneeId, leaver.id), ne(conversations.status, 'finished')))
     .orderBy(asc(conversations.number))
@@ -91,6 +91,8 @@ export async function memberLeft(deps: GroupEventDeps, groupId: number, userId: 
     await assignConversation(db, c.id, successor!.id, texts.handedOverNote(operatorHandle(leaver)))
     await outbox?.card(c.id)
     await live?.assigneeChanged(c.id)
+    // FR-36: a topics chat stays in its topic; the summary below mentions the successor.
+    if (c.mode === 'topics') continue
     // A handover does not change where the successor's messages go (FR-15). FR-32: if the
     // successor never started the bot, the chat goes back to "New" and the group is told.
     await outbox?.taken({ conversationId: c.id, operatorId: successor!.id, kind: 'inherited', by: operatorHandle(leaver) })
@@ -120,15 +122,24 @@ export async function botReturned(deps: GroupEventDeps, groupId: number): Promis
   await db.update(workspaces).set({ botInGroup: true }).where(eq(workspaces.id, workspaceId))
 
   const open = await db
-    .select({ id: conversations.id })
+    .select({ id: conversations.id, mode: conversations.deliveryMode })
     .from(conversations)
     .where(and(eq(conversations.workspaceId, workspaceId), ne(conversations.status, 'finished')))
     .orderBy(asc(conversations.number))
 
   await api.sendMessage(groupId, texts.botBack(open.length))
   for (const c of open) {
-    // Post a fresh card below the summary instead of editing one far up the chat.
+    // Post a fresh card below the summary instead of editing one far up the chat; in topics
+    // mode a fresh card in the visitor's topic (FR-39).
     await db.update(conversations).set({ tgCardMessageId: null }).where(eq(conversations.id, c.id))
     await outbox?.card(c.id)
+    if (c.mode !== 'topics') continue
+    // The visitor's messages from while the bot was away follow the card, in order.
+    const waiting = await db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.conversationId, c.id), eq(messages.authorType, 'visitor'), isNull(messages.deliveredToTgAt)))
+      .orderBy(asc(messages.createdAt), asc(messages.id))
+    for (const m of waiting) await outbox?.relay(c.id, m.id)
   }
 }
